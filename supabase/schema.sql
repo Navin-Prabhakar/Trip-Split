@@ -282,3 +282,16 @@ begin
     alter publication supabase_realtime add table public.expense_splits;
   end if;
 end $$;
+
+-- Grant schema, table, sequence, and RPC execution permissions to Supabase API roles
+grant usage on schema public to postgres, anon, authenticated, service_role;
+grant all privileges on all tables in schema public to postgres, anon, authenticated, service_role;
+grant all privileges on all sequences in schema public to postgres, anon, authenticated, service_role;
+grant all privileges on all routines in schema public to postgres, anon, authenticated, service_role;
+
+alter default privileges in schema public
+  grant all on tables to postgres, anon, authenticated, service_role;
+alter default privileges in schema public
+  grant all on sequences to postgres, anon, authenticated, service_role;
+alter default privileges in schema public
+  grant all on routines to postgres, anon, authenticated, service_role;
