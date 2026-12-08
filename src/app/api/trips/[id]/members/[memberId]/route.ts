@@ -1,52 +1,55 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseServerClient } from '@/lib/supabase';
+import { fetchTripBundle, isUuid } from '@/lib/trip-server';
 import {
-  fetchTripBundle,
-  fetchTripByIdOrCode,
-  verifyTripMemberFromHeaders,
-} from '@/lib/trip-server';
+  jsonError,
+  parseJsonBody,
+  requireTripAndActor,
+} from '@/lib/api-helpers';
 
 type RouteContext = { params: Promise<{ id: string; memberId: string }> };
 
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const { id, memberId } = await context.params;
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
+    if (!isUuid(memberId)) {
+      return jsonError('Invalid member ID.', 400);
     }
 
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.role !== 'admin') {
-      return NextResponse.json(
-        { error: 'Only a Trip Admin can manage member roles, status, or join/leave dates.' },
-        { status: 403 }
-      );
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireAdmin: true,
+      forbiddenMessage:
+        'Only a Trip Admin can manage member roles, status, or join/leave dates.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip } = guard;
 
     const supabase = getSupabaseServerClient();
     const { data: target, error: fetchError } = await supabase
       .from('members')
-      .select('*')
+      .select('id, trip_id, name, role, status, joined_at, left_at')
       .eq('id', memberId)
       .eq('trip_id', trip.id)
       .maybeSingle();
 
     if (fetchError || !target) {
-      return NextResponse.json({ error: 'Member not found.' }, { status: 404 });
+      return jsonError('Member not found.', 404);
     }
 
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       role?: 'admin' | 'member';
       status?: 'active' | 'left';
       joined_at?: string;
       left_at?: string | null;
-    };
+    }>(request);
+
+    if (!body) {
+      return jsonError('Invalid JSON request body.', 400);
+    }
 
     const nextRole =
       body.role === 'admin' || body.role === 'member' ? body.role : target.role;
 
-    // Protect against removing the last Trip Admin
     if (target.role === 'admin' && nextRole === 'member') {
       const { count } = await supabase
         .from('members')
@@ -55,10 +58,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         .eq('role', 'admin');
 
       if ((count ?? 0) <= 1) {
-        return NextResponse.json(
-          { error: 'At least one Trip Admin is required.' },
-          { status: 400 }
-        );
+        return jsonError('At least one Trip Admin is required.', 400);
       }
     }
 
@@ -71,7 +71,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (body.joined_at) {
       const parsed = new Date(body.joined_at);
       if (Number.isNaN(parsed.getTime())) {
-        return NextResponse.json({ error: 'Invalid joined_at date.' }, { status: 400 });
+        return jsonError('Invalid joined_at date.', 400);
       }
       nextJoinedAt = parsed.toISOString();
     }
@@ -81,7 +81,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       if (body.left_at) {
         const parsed = new Date(body.left_at);
         if (Number.isNaN(parsed.getTime())) {
-          return NextResponse.json({ error: 'Invalid left_at date.' }, { status: 400 });
+          return jsonError('Invalid left_at date.', 400);
         }
         nextLeftAt = parsed.toISOString();
       } else if (!nextLeftAt) {
@@ -102,9 +102,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       .eq('id', memberId)
       .eq('trip_id', trip.id);
 
-    if (updateError) {
-      return NextResponse.json({ error: updateError.message }, { status: 500 });
-    }
+    if (updateError) return jsonError(updateError.message, 500);
 
     await supabase
       .from('trips')
@@ -115,6 +113,6 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }

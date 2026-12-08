@@ -40,7 +40,7 @@ export function LiveBalances({
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
-            <Scale className="h-5 w-5 text-indigo-600" />
+            <Scale className="h-5 w-5 text-indigo-600" aria-hidden="true" />
             Live Running Balances
           </h2>
           <p className="mt-0.5 text-sm text-slate-600">
@@ -48,7 +48,7 @@ export function LiveBalances({
           </p>
         </div>
         <div className="rounded-xl bg-slate-50 px-4 py-2.5 text-right">
-          <p className="text-xs font-medium text-slate-500">Total Trip Spend</p>
+          <p className="text-xs font-medium text-slate-600">Total Trip Spend</p>
           <p className="tabular-nums text-lg font-extrabold text-slate-900">
             {formatMinorCurrency(totalSpendMinor, trip.base_currency)}
           </p>
@@ -108,14 +108,14 @@ export function LiveBalances({
                           : 'text-slate-600'
                     }`}
                   >
-                    {isOwed && <TrendingUp className="h-4 w-4" />}
-                    {owes && <TrendingDown className="h-4 w-4" />}
-                    {!isOwed && !owes && <CheckCircle2 className="h-4 w-4" />}
+                    {isOwed && <TrendingUp className="h-4 w-4" aria-hidden="true" />}
+                    {owes && <TrendingDown className="h-4 w-4" aria-hidden="true" />}
+                    {!isOwed && !owes && <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
                     {formatMinorCurrency(b.netMinor, trip.base_currency, {
                       showSign: true,
                     })}
                   </p>
-                  <p className="text-[11px] font-medium text-slate-500">
+                  <p className="text-[11px] font-medium text-slate-600">
                     {isOwed ? 'is owed' : owes ? 'owes' : 'settled'}
                   </p>
                 </div>
@@ -148,7 +148,7 @@ export function LiveBalances({
               >
                 <span className="flex items-center gap-2 font-medium text-slate-800">
                   <strong className="text-rose-700">{tx.fromName}</strong>
-                  <ArrowRight className="h-4 w-4 text-slate-400" />
+                  <ArrowRight className="h-4 w-4 text-slate-500" aria-hidden="true" />
                   <strong className="text-emerald-700">{tx.toName}</strong>
                 </span>
                 <span className="tabular-nums rounded-lg bg-white px-3 py-1 font-bold text-slate-900 shadow-2xs">

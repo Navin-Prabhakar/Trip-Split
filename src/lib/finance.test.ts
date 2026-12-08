@@ -5,7 +5,10 @@ import {
   computeLiveBalances,
   computeTripAnalytics,
   formatMinorCurrency,
+  fromMinorUnits,
+  getCurrencyExponent,
   getEligibleMembersForExpense,
+  isMemberEligibleAtDate,
   simplifyDebts,
   toMinorUnits,
   validateExactSplit,
@@ -384,5 +387,50 @@ describe('Deterministic Financial Engine', () => {
       { fromMemberId: 'riya', fromName: 'Riya', toMemberId: 'aman', toName: 'Aman', amountMinor: 170000 },
       { fromMemberId: 'neha', fromName: 'Neha', toMemberId: 'aman', toName: 'Aman', amountMinor: 30000 },
     ]);
+  });
+
+  it('handles currency exponents, negative rejection, and signed formatting', () => {
+    expect(getCurrencyExponent('JPY')).toBe(0);
+    expect(getCurrencyExponent('USD')).toBe(2);
+    expect(fromMinorUnits(1234, 'USD')).toBe(12.34);
+    expect(formatMinorCurrency(500, 'USD', { showSign: true })).toContain('+$5.00');
+    expect(formatMinorCurrency(-500, 'USD')).toContain('-$5.00');
+    expect(() => toMinorUnits(-10, 'INR')).toThrow();
+  });
+
+  it('treats exact join and leave boundary timestamps as inclusive and rejects bad dates', () => {
+    const m = makeMember({
+      id: 'm1',
+      joined_at: '2026-12-03T10:00:00.000Z',
+      left_at: '2026-12-05T18:00:00.000Z',
+    });
+
+    expect(isMemberEligibleAtDate(m, '2026-12-03T10:00:00.000Z')).toBe(true);
+    expect(isMemberEligibleAtDate(m, '2026-12-05T18:00:00.000Z')).toBe(true);
+    expect(isMemberEligibleAtDate(m, '2026-12-03T09:59:59.000Z')).toBe(false);
+    expect(isMemberEligibleAtDate(m, '2026-12-05T18:00:01.000Z')).toBe(false);
+    expect(() => isMemberEligibleAtDate(m, 'not-a-date')).toThrow();
+  });
+
+  it('handles micro-amounts smaller than participant count and deduplicates participants', () => {
+    const shares = computeEqualSplit(2, ['a', 'b', 'c', 'a'], 'a');
+    expect(shares).toHaveLength(3);
+    expect(shares.reduce((sum, s) => sum + s.shareMinor, 0)).toBe(2);
+    expect(() => computeEqualSplit(0, ['a'], 'a')).toThrow();
+    expect(() => computeEqualSplit(100, [], 'a')).toThrow();
+  });
+
+  it('simplifies complex 5-member multi-creditor debts in at most M-1 transactions', () => {
+    const settlements = simplifyDebts([
+      { memberId: '1', name: 'M1', role: 'admin', status: 'active', paidMinor: 5000, consumedMinor: 1000, netMinor: 4000 },
+      { memberId: '2', name: 'M2', role: 'member', status: 'active', paidMinor: 3000, consumedMinor: 1000, netMinor: 2000 },
+      { memberId: '3', name: 'M3', role: 'member', status: 'active', paidMinor: 0, consumedMinor: 2500, netMinor: -2500 },
+      { memberId: '4', name: 'M4', role: 'member', status: 'active', paidMinor: 0, consumedMinor: 2000, netMinor: -2000 },
+      { memberId: '5', name: 'M5', role: 'member', status: 'active', paidMinor: 0, consumedMinor: 1500, netMinor: -1500 },
+    ]);
+
+    expect(settlements.length).toBeLessThanOrEqual(4);
+    const totalSettled = settlements.reduce((sum, tx) => sum + tx.amountMinor, 0);
+    expect(totalSettled).toBe(6000);
   });
 });

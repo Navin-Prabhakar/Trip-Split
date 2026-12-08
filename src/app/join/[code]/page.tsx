@@ -5,18 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Calendar, MapPin, Users } from 'lucide-react';
 import type { TripBundle } from '@/types/trip';
+import { toLocalDatetimeInput } from '@/lib/date-utils';
 import {
   getStoredSession,
   recordRecentTrip,
   saveStoredSession,
   type StoredTripSession,
 } from '@/lib/client-session';
-
-function toLocalDatetimeInput(date: Date): string {
-  const offset = date.getTimezoneOffset();
-  const local = new Date(date.getTime() - offset * 60_000);
-  return local.toISOString().slice(0, 16);
-}
 
 export default function JoinTripPage({
   params,
@@ -34,9 +29,7 @@ export default function JoinTripPage({
   );
 
   const [name, setName] = useState('');
-  const [joinedAt, setJoinedAt] = useState(() =>
-    toLocalDatetimeInput(new Date())
-  );
+  const [joinedAt, setJoinedAt] = useState(() => toLocalDatetimeInput());
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -113,13 +106,13 @@ export default function JoinTripPage({
   };
 
   return (
-    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-slate-50 p-4">
+    <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-slate-50 p-4">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-indigo-600"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-indigo-600"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to TripSplit
         </Link>
 
@@ -151,15 +144,15 @@ export default function JoinTripPage({
 
             <div className="mt-3 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
               <p className="flex items-center gap-2 font-medium text-slate-800">
-                <MapPin className="h-4 w-4 text-indigo-600" />
+                <MapPin className="h-4 w-4 text-indigo-600" aria-hidden="true" />
                 {bundle.trip.origin} → {bundle.trip.destination} ({bundle.stops.length} stops)
               </p>
               <p className="flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-slate-400" />
+                <Calendar className="h-4 w-4 text-slate-500" aria-hidden="true" />
                 {bundle.trip.start_date} to {bundle.trip.end_date} · {bundle.trip.base_currency}
               </p>
               <p className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-slate-400" />
+                <Users className="h-4 w-4 text-slate-500" aria-hidden="true" />
                 {bundle.members.length} members currently in trip
               </p>
             </div>
@@ -216,7 +209,7 @@ export default function JoinTripPage({
                 >
                   Join Date & Time
                 </label>
-                <p className="mb-1.5 text-xs text-slate-500">
+                <p className="mb-1.5 text-xs text-slate-600">
                   Defaults to now. Expenses before this time won&apos;t be charged to you unless Admin includes you.
                 </p>
                 <input
@@ -239,6 +232,6 @@ export default function JoinTripPage({
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }

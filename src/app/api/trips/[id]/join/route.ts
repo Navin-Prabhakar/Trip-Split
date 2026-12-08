@@ -5,6 +5,7 @@ import {
   fetchTripByIdOrCode,
   sanitizeMember,
 } from '@/lib/trip-server';
+import { jsonError, parseJsonBody } from '@/lib/api-helpers';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -13,16 +14,16 @@ export async function POST(request: Request, context: RouteContext) {
     const { id } = await context.params;
     const trip = await fetchTripByIdOrCode(id);
     if (!trip) {
-      return NextResponse.json(
-        { error: 'No trip found with that code or link.' },
-        { status: 404 }
-      );
+      return jsonError('No trip found with that code or link.', 404);
     }
 
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       name?: string;
       joined_at?: string;
-    };
+    }>(request);
+    if (!body) {
+      return jsonError('Invalid JSON request body.', 400);
+    }
 
     const name = body.name?.trim();
     if (!name) {

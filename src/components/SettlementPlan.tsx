@@ -59,7 +59,7 @@ export function SettlementPlan({ trip, analytics }: SettlementPlanProps) {
             </h3>
             {savedTransactions > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
-                <Sparkles className="h-3 w-3" />
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
                 Reduced from {rawDirectDebtCount} IOUs to {settlements.length}{' '}
                 {settlements.length === 1 ? 'payment' : 'payments'}
               </span>
@@ -77,12 +77,12 @@ export function SettlementPlan({ trip, analytics }: SettlementPlanProps) {
         >
           {copied ? (
             <>
-              <Check className="h-4 w-4 text-emerald-600" />
+              <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
               Summary Copied
             </>
           ) : (
             <>
-              <Copy className="h-4 w-4 text-slate-500" />
+              <Copy className="h-4 w-4 text-slate-500" aria-hidden="true" />
               Copy Settlement Summary
             </>
           )}
@@ -91,7 +91,7 @@ export function SettlementPlan({ trip, analytics }: SettlementPlanProps) {
 
       {settlements.length === 0 ? (
         <div className="mt-5 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4 text-sm font-medium text-emerald-900">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
           <span>No transfers needed — every member is completely settled up.</span>
         </div>
       ) : (
@@ -108,9 +108,9 @@ export function SettlementPlan({ trip, analytics }: SettlementPlanProps) {
                 <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-sm font-bold text-rose-700">
                   {tx.fromName}
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600">
                   pays
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
                 <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-sm font-bold text-emerald-700">
                   {tx.toName}

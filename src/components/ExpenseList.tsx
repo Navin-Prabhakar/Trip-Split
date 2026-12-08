@@ -17,9 +17,10 @@ import type {
   Trip,
   TripBundle,
 } from '@/types/trip';
+import { CATEGORY_META } from '@/lib/constants';
+import { formatDateTimeShort } from '@/lib/date-utils';
 import { formatMinorCurrency } from '@/lib/finance';
 import { authHeadersForTrip } from '@/lib/client-session';
-import { CATEGORY_META } from '@/components/ExpenseModal';
 
 interface ExpenseListProps {
   trip: Trip;
@@ -101,11 +102,10 @@ export function ExpenseList({
 
   return (
     <div className="space-y-5">
-      {/* Header */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
-            <Receipt className="h-5 w-5 text-indigo-600" />
+            <Receipt className="h-5 w-5 text-indigo-600" aria-hidden="true" />
             Trip Expenses
           </h2>
           <p className="mt-0.5 text-sm text-slate-600">
@@ -122,16 +122,19 @@ export function ExpenseList({
             onClick={onAddExpense}
             className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             Add Expense
           </button>
         )}
       </div>
 
-      {/* Filters */}
-      <search className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+      <search
+        aria-label="Filter trip expenses"
+        className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
+      >
         <button
           type="button"
+          aria-pressed={categoryFilter === 'all'}
           onClick={() => setCategoryFilter('all')}
           className={`min-h-9 rounded-lg px-3 text-xs font-semibold transition ${
             categoryFilter === 'all'
@@ -145,6 +148,7 @@ export function ExpenseList({
           <button
             key={cat.value}
             type="button"
+            aria-pressed={categoryFilter === cat.value}
             onClick={() => setCategoryFilter(cat.value)}
             className={`min-h-9 rounded-lg px-3 text-xs font-semibold transition ${
               categoryFilter === cat.value
@@ -191,14 +195,13 @@ export function ExpenseList({
         </div>
       )}
 
-      {/* Expense List */}
       {filteredExpenses.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
-          <Receipt className="mx-auto h-8 w-8 text-slate-400" />
+          <Receipt className="mx-auto h-8 w-8 text-slate-500" aria-hidden="true" />
           <h3 className="mt-3 text-base font-semibold text-slate-900">
             No matching expenses yet
           </h3>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-slate-600">
             {expenses.length === 0
               ? 'Add shared hotel bookings, meals, transport, or tickets in a few taps.'
               : 'Try clearing one of your filters above.'}
@@ -209,7 +212,7 @@ export function ExpenseList({
               onClick={onAddExpense}
               className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Log First Expense
             </button>
           )}
@@ -221,15 +224,6 @@ export function ExpenseList({
             const Icon = catMeta?.icon ?? Receipt;
             const payerName =
               memberNameMap.get(exp.paid_by_member_id) ?? 'Unknown';
-            const dateLabel = new Date(exp.expense_date).toLocaleString(
-              'en-IN',
-              {
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              }
-            );
 
             return (
               <li
@@ -239,6 +233,7 @@ export function ExpenseList({
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex min-w-0 items-start gap-3">
                     <div
+                      aria-hidden="true"
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                         catMeta?.badgeClass ?? 'bg-slate-100 text-slate-700'
                       }`}
@@ -259,11 +254,11 @@ export function ExpenseList({
                         </span>
                         {exp.is_fixed_advance && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700">
-                            <Pin className="h-3 w-3" />
+                            <Pin className="h-3 w-3" aria-hidden="true" />
                             Fixed Advance
                           </span>
                         )}
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 capitalize">
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 capitalize">
                           {exp.split_type} split
                         </span>
                       </div>
@@ -272,14 +267,16 @@ export function ExpenseList({
                         <span>
                           Paid by <strong className="text-slate-900">{payerName}</strong>
                         </span>
-                        <span>·</span>
+                        <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1">
-                          <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                          {dateLabel}
+                          <Calendar
+                            className="h-3.5 w-3.5 text-slate-500"
+                            aria-hidden="true"
+                          />
+                          {formatDateTimeShort(exp.expense_date)}
                         </span>
                       </p>
 
-                      {/* Participant Shares */}
                       <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {exp.splits.map((split) => {
                           const mName =
@@ -299,7 +296,7 @@ export function ExpenseList({
                               {split.is_admin_override && (
                                 <ShieldCheck
                                   className="h-3 w-3 text-amber-600"
-                                  aria-label="Admin override"
+                                  aria-label="Admin override applied"
                                 />
                               )}
                             </span>
@@ -322,7 +319,7 @@ export function ExpenseList({
                           onClick={() => onEditExpense(exp)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
                         >
-                          <Pencil className="h-4 w-4" />
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -331,7 +328,7 @@ export function ExpenseList({
                           onClick={() => handleDelete(exp)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-40"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
                     )}

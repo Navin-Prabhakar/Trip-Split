@@ -1,48 +1,29 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseServerClient } from '@/lib/supabase';
+import { fetchTripBundle, isUuid } from '@/lib/trip-server';
 import {
-  buildExpenseSplits,
-  EXPENSE_CATEGORIES,
-  toMinorUnits,
-} from '@/lib/finance';
-import {
-  fetchTripBundle,
-  fetchTripByIdOrCode,
-  isUuid,
-  sanitizeMember,
-  verifyTripMemberFromHeaders,
-} from '@/lib/trip-server';
-import type { ExpenseCategory, Member, SplitType } from '@/types/trip';
+  jsonError,
+  parseJsonBody,
+  requireTripAndActor,
+  validateAndComputeExpense,
+} from '@/lib/api-helpers';
+import type { ExpenseCategory, SplitType } from '@/types/trip';
 
 type RouteContext = { params: Promise<{ id: string; expenseId: string }> };
-
-const CATEGORY_SET = new Set<ExpenseCategory>(EXPENSE_CATEGORIES);
 
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const { id, expenseId } = await context.params;
-    if (!isUuid(expenseId)) {
-      return NextResponse.json({ error: 'Invalid expense ID.' }, { status: 400 });
-    }
+    if (!isUuid(expenseId)) return jsonError('Invalid expense ID.', 400);
 
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
-    }
-    if (trip.status === 'closed') {
-      return NextResponse.json(
-        { error: 'This trip is closed. Reopen it to edit expenses.' },
-        { status: 400 }
-      );
-    }
-
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.status !== 'active') {
-      return NextResponse.json(
-        { error: 'Only active trip members can edit expenses.' },
-        { status: 403 }
-      );
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireActiveTrip: true,
+      requireActiveMember: true,
+      closedMessage: 'This trip is closed. Reopen it to edit expenses.',
+      forbiddenMessage: 'Only active trip members can edit expenses.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip, actor } = guard;
 
     const supabase = getSupabaseServerClient();
     const { data: existing, error: fetchErr } = await supabase
@@ -52,11 +33,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       .eq('trip_id', trip.id)
       .maybeSingle();
 
-    if (fetchErr || !existing) {
-      return NextResponse.json({ error: 'Expense not found.' }, { status: 404 });
-    }
+    if (fetchErr || !existing) return jsonError('Expense not found.', 404);
 
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       title?: string;
       amountMajor?: number;
       category?: ExpenseCategory;
@@ -68,78 +47,26 @@ export async function PATCH(request: Request, context: RouteContext) {
       exactSharesMajor?: Array<{ memberId: string; amountMajor: number }>;
       adminOverrideIds?: string[];
       expectedVersion?: number;
-    };
+    }>(request);
 
-    const title = body.title?.trim() || String(existing.title);
-    const amountMinor =
-      typeof body.amountMajor === 'number' && Number.isFinite(body.amountMajor)
-        ? toMinorUnits(body.amountMajor, trip.base_currency)
-        : Number(existing.amount_minor);
+    if (!body) return jsonError('Invalid JSON request body.', 400);
 
-    if (amountMinor <= 0) {
-      return NextResponse.json(
-        { error: 'Amount must be greater than zero.' },
-        { status: 400 }
-      );
-    }
-
-    const category: ExpenseCategory =
-      body.category && CATEGORY_SET.has(body.category)
-        ? body.category
-        : (existing.category as ExpenseCategory);
-
-    const expenseDateIso = body.expense_date
-      ? new Date(body.expense_date).toISOString()
-      : String(existing.expense_date);
-
-    const paidByMemberId =
-      body.paid_by_member_id ?? String(existing.paid_by_member_id);
-    const splitType: SplitType =
-      body.split_type === 'exact' || body.split_type === 'equal'
-        ? body.split_type
-        : (existing.split_type as SplitType);
-
-    const { data: memberRows, error: membersErr } = await supabase
-      .from('members')
-      .select('id, trip_id, name, role, status, joined_at, left_at, created_at')
-      .eq('trip_id', trip.id);
-
-    if (membersErr || !memberRows) {
-      return NextResponse.json(
-        { error: membersErr?.message || 'Failed to load members.' },
-        { status: 500 }
-      );
-    }
-    const members: Member[] = memberRows.map((row) => sanitizeMember(row));
-
-    const exactSharesMinor =
-      splitType === 'exact'
-        ? (body.exactSharesMajor ?? []).map((item) => ({
-            memberId: item.memberId,
-            shareMinor: toMinorUnits(item.amountMajor, trip.base_currency),
-          }))
-        : undefined;
-
-    let computedSplits;
-    try {
-      computedSplits = buildExpenseSplits({
-        members,
-        amountMinor,
-        expenseDate: expenseDateIso,
-        paidByMemberId,
-        splitType,
-        selectedParticipantIds: body.selectedParticipantIds,
-        exactShares: exactSharesMinor,
-        adminOverrideIds: body.adminOverrideIds,
-        isAdmin: actor.role === 'admin',
-      });
-    } catch (validationErr) {
-      const msg =
-        validationErr instanceof Error
-          ? validationErr.message
-          : 'Invalid split configuration.';
-      return NextResponse.json({ error: msg }, { status: 400 });
-    }
+    const validated = await validateAndComputeExpense({
+      trip,
+      actor,
+      body,
+      defaults: {
+        title: String(existing.title),
+        amountMinor: Number(existing.amount_minor),
+        category: existing.category as ExpenseCategory,
+        expenseDateIso: String(existing.expense_date),
+        paidByMemberId: String(existing.paid_by_member_id),
+        splitType: existing.split_type === 'exact' ? 'exact' : 'equal',
+        isFixedAdvance: Boolean(existing.is_fixed_advance),
+      },
+    });
+    if (!validated.ok) return validated.response;
+    const parsed = validated.data;
 
     const expectedVersion =
       typeof body.expectedVersion === 'number'
@@ -149,16 +76,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     const { data: updated, error: updateErr } = await supabase
       .from('expenses')
       .update({
-        title,
-        amount_minor: amountMinor,
-        category,
-        expense_date: expenseDateIso,
-        paid_by_member_id: paidByMemberId,
-        split_type: splitType,
-        is_fixed_advance:
-          body.is_fixed_advance !== undefined
-            ? Boolean(body.is_fixed_advance)
-            : Boolean(existing.is_fixed_advance),
+        title: parsed.title,
+        amount_minor: parsed.amountMinor,
+        category: parsed.category,
+        expense_date: parsed.expenseDateIso,
+        paid_by_member_id: parsed.paidByMemberId,
+        split_type: parsed.splitType,
+        is_fixed_advance: parsed.isFixedAdvance,
         version: expectedVersion + 1,
       })
       .eq('id', expenseId)
@@ -167,9 +91,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       .select('id')
       .maybeSingle();
 
-    if (updateErr) {
-      return NextResponse.json({ error: updateErr.message }, { status: 500 });
-    }
+    if (updateErr) return jsonError(updateErr.message, 500);
+
     if (!updated) {
       const bundle = await fetchTripBundle(trip.id);
       return NextResponse.json(
@@ -186,7 +109,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     const { error: insertSplitsErr } = await supabase
       .from('expense_splits')
       .insert(
-        computedSplits.map((s) => ({
+        parsed.computedSplits.map((s) => ({
           expense_id: expenseId,
           member_id: s.memberId,
           share_minor: s.shareMinor,
@@ -194,12 +117,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         }))
       );
 
-    if (insertSplitsErr) {
-      return NextResponse.json(
-        { error: insertSplitsErr.message },
-        { status: 500 }
-      );
-    }
+    if (insertSplitsErr) return jsonError(insertSplitsErr.message, 500);
 
     await supabase
       .from('trips')
@@ -210,35 +128,23 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
   try {
     const { id, expenseId } = await context.params;
-    if (!isUuid(expenseId)) {
-      return NextResponse.json({ error: 'Invalid expense ID.' }, { status: 400 });
-    }
+    if (!isUuid(expenseId)) return jsonError('Invalid expense ID.', 400);
 
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
-    }
-    if (trip.status === 'closed') {
-      return NextResponse.json(
-        { error: 'This trip is closed. Reopen it to delete expenses.' },
-        { status: 400 }
-      );
-    }
-
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.status !== 'active') {
-      return NextResponse.json(
-        { error: 'Only active trip members can delete expenses.' },
-        { status: 403 }
-      );
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireActiveTrip: true,
+      requireActiveMember: true,
+      closedMessage: 'This trip is closed. Reopen it to delete expenses.',
+      forbiddenMessage: 'Only active trip members can delete expenses.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip } = guard;
 
     const supabase = getSupabaseServerClient();
     const { error } = await supabase
@@ -247,9 +153,7 @@ export async function DELETE(request: Request, context: RouteContext) {
       .eq('id', expenseId)
       .eq('trip_id', trip.id);
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    if (error) return jsonError(error.message, 500);
 
     await supabase
       .from('trips')
@@ -260,6 +164,6 @@ export async function DELETE(request: Request, context: RouteContext) {
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }

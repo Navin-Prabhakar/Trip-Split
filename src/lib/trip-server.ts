@@ -146,7 +146,12 @@ export async function verifyTripMemberFromHeaders(
     return null;
   }
 
-  if (data.session_token !== sessionToken) {
+  const expectedBuf = Buffer.from(String(data.session_token), 'utf8');
+  const providedBuf = Buffer.from(sessionToken, 'utf8');
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, providedBuf)
+  ) {
     return null;
   }
 

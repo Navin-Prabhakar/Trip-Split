@@ -1,16 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  BedDouble,
-  Car,
-  Compass,
-  Package,
-  ShieldAlert,
-  ShoppingBag,
-  Utensils,
-} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertCircle, ShieldAlert } from 'lucide-react';
 import type {
   Expense,
   ExpenseCategory,
@@ -19,15 +10,19 @@ import type {
   Trip,
   TripBundle,
 } from '@/types/trip';
+import { CATEGORY_META } from '@/lib/constants';
+import { toLocalDatetimeInput } from '@/lib/date-utils';
 import {
   computeEqualSplit,
   formatMinorCurrency,
   fromMinorUnits,
   getCurrencyExponent,
   getEligibleMembersForExpense,
+  isMemberEligibleAtDate,
   toMinorUnits,
 } from '@/lib/finance';
 import { authHeadersForTrip } from '@/lib/client-session';
+import { AccessibleDialog } from '@/components/AccessibleDialog';
 
 interface ExpenseModalProps {
   trip: Trip;
@@ -38,27 +33,6 @@ interface ExpenseModalProps {
   onBundleUpdate: (bundle: TripBundle) => void;
 }
 
-export const CATEGORY_META: Array<{
-  value: ExpenseCategory;
-  label: string;
-  icon: typeof BedDouble;
-  badgeClass: string;
-}> = [
-  { value: 'stay', label: 'Stay', icon: BedDouble, badgeClass: 'bg-indigo-50 text-indigo-700' },
-  { value: 'food', label: 'Food', icon: Utensils, badgeClass: 'bg-amber-50 text-amber-800' },
-  { value: 'transport', label: 'Transport', icon: Car, badgeClass: 'bg-sky-50 text-sky-700' },
-  { value: 'activities', label: 'Activities', icon: Compass, badgeClass: 'bg-emerald-50 text-emerald-700' },
-  { value: 'shopping', label: 'Shopping', icon: ShoppingBag, badgeClass: 'bg-pink-50 text-pink-700' },
-  { value: 'other', label: 'Other', icon: Package, badgeClass: 'bg-slate-100 text-slate-700' },
-];
-
-function toLocalDatetimeInput(iso?: string): string {
-  const d = iso ? new Date(iso) : new Date();
-  if (Number.isNaN(d.getTime())) return '';
-  const offset = d.getTimezoneOffset();
-  return new Date(d.getTime() - offset * 60_000).toISOString().slice(0, 16);
-}
-
 export function ExpenseModal({
   trip,
   members,
@@ -67,7 +41,6 @@ export function ExpenseModal({
   onClose,
   onBundleUpdate,
 }: ExpenseModalProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const isAdmin = currentMember?.role === 'admin';
   const exponent = getCurrencyExponent(trip.base_currency);
 
@@ -120,32 +93,12 @@ export function ExpenseModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) dialog.close();
-    };
-  }, []);
-
   const expenseIso = useMemo(() => {
     if (!expenseDate) return new Date().toISOString();
     const d = new Date(expenseDate);
     return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
   }, [expenseDate]);
 
-  const eligibility = useMemo(
-    () =>
-      getEligibleMembersForExpense(members, expenseIso, {
-        adminOverrideIds,
-        isAdmin,
-      }),
-    [members, expenseIso, adminOverrideIds, isAdmin]
-  );
-
-  // When expense date changes in Add mode, re-apply default eligible members
   const handleDateChange = (nextLocalDate: string) => {
     setExpenseDate(nextLocalDate);
     if (!editingExpense && nextLocalDate) {
@@ -171,10 +124,13 @@ export function ExpenseModal({
     }
   }, [amountInput, trip.base_currency]);
 
-  // Live equal-split preview showing exact minor-unit rounding
   const equalPreviewMap = useMemo(() => {
     const map = new Map<string, number>();
-    if (splitType !== 'equal' || parsedAmountMinor <= 0 || selectedIds.length === 0) {
+    if (
+      splitType !== 'equal' ||
+      parsedAmountMinor <= 0 ||
+      selectedIds.length === 0
+    ) {
       return map;
     }
     try {
@@ -214,7 +170,9 @@ export function ExpenseModal({
 
       if (!isNaturallyEligible) {
         setAdminOverrideIds((ovPrev) =>
-          exists ? ovPrev.filter((id) => id !== memberId) : [...ovPrev, memberId]
+          exists
+            ? ovPrev.filter((id) => id !== memberId)
+            : [...ovPrev, memberId]
         );
       }
       return next;
@@ -315,53 +273,25 @@ export function ExpenseModal({
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      closedby="any"
-      aria-labelledby="expense-modal-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current) {
-          const rect = dialogRef.current.getBoundingClientRect();
-          const inside =
-            rect.top <= e.clientY &&
-            e.clientY <= rect.bottom &&
-            rect.left <= e.clientX &&
-            e.clientX <= rect.right;
-          if (!inside) onClose();
-        }
-      }}
-      className="m-auto max-h-[92dvh] w-[min(95vw,36rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6"
+    <AccessibleDialog
+      open
+      titleId="expense-modal-title"
+      title={editingExpense ? 'Edit Expense' : 'Add Expense'}
+      maxWidthClass="w-[min(95vw,36rem)]"
+      onClose={onClose}
     >
-      <div className="flex items-center justify-between gap-3">
-        <h1 id="expense-modal-title" className="text-lg font-bold text-slate-900">
-          {editingExpense ? 'Edit Expense' : 'Add Expense'}
-        </h1>
-        <button
-          type="button"
-          onClick={onClose}
-          className="min-h-9 rounded-lg px-2.5 text-sm font-medium text-slate-500 hover:bg-slate-100"
-        >
-          Close
-        </button>
-      </div>
-
       {error && (
         <div
           role="alert"
           aria-live="polite"
-          className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+          className="mb-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        {/* Title & Amount */}
+      <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-5">
           <div className="sm:col-span-3">
             <label
@@ -402,11 +332,10 @@ export function ExpenseModal({
           </div>
         </div>
 
-        {/* Category Pills */}
-        <div>
-          <span className="mb-1.5 block text-xs font-semibold text-slate-700">
+        <fieldset>
+          <legend className="mb-1.5 block text-xs font-semibold text-slate-700">
             Category
-          </span>
+          </legend>
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
             {CATEGORY_META.map((cat) => {
               const Icon = cat.icon;
@@ -415,6 +344,7 @@ export function ExpenseModal({
                 <button
                   key={cat.value}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => setCategory(cat.value)}
                   className={`flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
                     selected
@@ -422,15 +352,14 @@ export function ExpenseModal({
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                   {cat.label}
                 </button>
               );
             })}
           </div>
-        </div>
+        </fieldset>
 
-        {/* Paid By & Date/Time */}
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label
@@ -470,7 +399,6 @@ export function ExpenseModal({
           </div>
         </div>
 
-        {/* Fixed / Advance Cost Toggle */}
         <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
           <input
             type="checkbox"
@@ -484,15 +412,19 @@ export function ExpenseModal({
           </span>
         </label>
 
-        {/* Split Type */}
         <div>
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-700">
               Split Among ({selectedIds.length} selected)
             </span>
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+            <div
+              role="group"
+              aria-label="Split type"
+              className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5"
+            >
               <button
                 type="button"
+                aria-pressed={splitType === 'equal'}
                 onClick={() => setSplitType('equal')}
                 className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                   splitType === 'equal'
@@ -504,6 +436,7 @@ export function ExpenseModal({
               </button>
               <button
                 type="button"
+                aria-pressed={splitType === 'exact'}
                 onClick={() => setSplitType('exact')}
                 className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                   splitType === 'exact'
@@ -519,19 +452,13 @@ export function ExpenseModal({
           <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
             {members.map((member) => {
               const checked = selectedIds.includes(member.id);
-              const naturallyEligible = !eligibility.excludedIds.includes(member.id) ||
-                adminOverrideIds.includes(member.id)
-                ? new Date(member.joined_at).getTime() <= new Date(expenseIso).getTime() &&
-                  (!member.left_at ||
-                    new Date(member.left_at).getTime() >= new Date(expenseIso).getTime())
-                : false;
-
+              const naturallyEligible = isMemberEligibleAtDate(
+                member,
+                expenseIso
+              );
               const joinedLater =
-                new Date(member.joined_at).getTime() > new Date(expenseIso).getTime();
-              const leftEarlier =
-                Boolean(member.left_at) &&
-                new Date(member.left_at!).getTime() < new Date(expenseIso).getTime();
-
+                new Date(member.joined_at).getTime() >
+                new Date(expenseIso).getTime();
               const disabled = !naturallyEligible && !isAdmin;
               const previewMinor = equalPreviewMap.get(member.id) ?? 0;
 
@@ -558,10 +485,12 @@ export function ExpenseModal({
                       <p className="truncate text-sm font-medium text-slate-900">
                         {member.name}
                       </p>
-                      {(joinedLater || leftEarlier) && (
-                        <p className="flex items-center gap-1 text-[11px] text-amber-700">
-                          <ShieldAlert className="h-3 w-3 shrink-0" />
-                          {joinedLater ? 'Joined after this date' : 'Left before this date'}
+                      {!naturallyEligible && (
+                        <p className="flex items-center gap-1 text-[11px] text-amber-800">
+                          <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          {joinedLater
+                            ? 'Joined after this date'
+                            : 'Left before this date'}
                           {isAdmin ? ' · Admin override available' : ' · Excluded'}
                         </p>
                       )}
@@ -597,6 +526,7 @@ export function ExpenseModal({
                           <button
                             type="button"
                             onClick={() => fillRemainderForMember(member.id)}
+                            aria-label={`Fill remaining amount for ${member.name}`}
                             className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200"
                           >
                             Fill
@@ -656,6 +586,6 @@ export function ExpenseModal({
           </button>
         </div>
       </form>
-    </dialog>
+    </AccessibleDialog>
   );
 }

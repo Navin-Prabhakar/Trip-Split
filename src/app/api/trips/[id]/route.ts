@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseServerClient } from '@/lib/supabase';
+import { fetchTripBundle } from '@/lib/trip-server';
 import {
-  fetchTripBundle,
-  fetchTripByIdOrCode,
-  verifyTripMemberFromHeaders,
-} from '@/lib/trip-server';
+  jsonError,
+  parseJsonBody,
+  requireTripAndActor,
+} from '@/lib/api-helpers';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -13,32 +14,26 @@ export async function GET(_request: Request, context: RouteContext) {
     const { id } = await context.params;
     const bundle = await fetchTripBundle(id);
     if (!bundle) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
+      return jsonError('Trip not found.', 404);
     }
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireAdmin: true,
+      forbiddenMessage: 'Only a Trip Admin can update trip settings or close the trip.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip } = guard;
 
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.role !== 'admin') {
-      return NextResponse.json(
-        { error: 'Only a Trip Admin can update trip settings or close the trip.' },
-        { status: 403 }
-      );
-    }
-
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       name?: string;
       origin?: string;
       destination?: string;
@@ -47,15 +42,16 @@ export async function PATCH(request: Request, context: RouteContext) {
       base_currency?: string;
       status?: 'active' | 'closed';
       expectedVersion?: number;
-    };
+    }>(request);
+
+    if (!body) {
+      return jsonError('Invalid JSON request body.', 400);
+    }
 
     const nextStart = body.start_date?.trim() ?? trip.start_date;
     const nextEnd = body.end_date?.trim() ?? trip.end_date;
     if (nextStart > nextEnd) {
-      return NextResponse.json(
-        { error: 'End date must be on or after the start date.' },
-        { status: 400 }
-      );
+      return jsonError('End date must be on or after the start date.', 400);
     }
 
     const expectedVersion =
@@ -82,16 +78,12 @@ export async function PATCH(request: Request, context: RouteContext) {
       .select('id')
       .maybeSingle();
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    if (error) return jsonError(error.message, 500);
+
     if (!updated) {
-      return NextResponse.json(
-        {
-          error:
-            'Trip was updated by another member just now. Syncing latest changes—please try again.',
-        },
-        { status: 409 }
+      return jsonError(
+        'Trip was updated by another member just now. Syncing latest changes—please try again.',
+        409
       );
     }
 
@@ -99,6 +91,6 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }

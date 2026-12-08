@@ -35,6 +35,11 @@ body {
   padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
 }
 
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+
 /* Native top-layer modal dialog scroll containment */
 dialog:modal {
   overscroll-behavior: contain;

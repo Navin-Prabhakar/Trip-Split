@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Map as MapIcon, Navigation } from 'lucide-react';
-import type { Stop, TravelMode } from '@/types/trip';
+import type { Stop } from '@/types/trip';
+import { MODE_COLOR_MAP } from '@/lib/constants';
+import { formatDateTimeShort } from '@/lib/date-utils';
 import { estimateLegTravel, lookupCitySuggestion } from '@/lib/suggestions';
 
 interface RouteMapProps {
@@ -15,22 +17,15 @@ interface CoordPoint {
   lng: number;
 }
 
-const MODE_COLORS: Record<TravelMode, string> = {
-  car: '#4f46e5',
-  bus: '#0ea5e9',
-  train: '#059669',
-  flight: '#9333ea',
-  bike: '#f59e0b',
-  walking: '#64748b',
-};
-
 const GEO_CACHE_KEY = 'tripsplit:geocache:v1';
 
 function readGeoCache(): Record<string, { lat: number; lng: number }> {
   if (typeof window === 'undefined') return {};
   try {
     const raw = window.localStorage.getItem(GEO_CACHE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, { lat: number; lng: number }>) : {};
+    return raw
+      ? (JSON.parse(raw) as Record<string, { lat: number; lng: number }>)
+      : {};
   } catch {
     return {};
   }
@@ -51,7 +46,6 @@ export function RouteMap({ stops }: RouteMapProps) {
   >({});
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
 
-  // Resolve coordinates from stop metadata -> built-in knowledge base -> localStorage -> Nominatim
   useEffect(() => {
     let active = true;
     const cache = readGeoCache();
@@ -80,7 +74,6 @@ export function RouteMap({ stops }: RouteMapProps) {
       const resolved = { ...initial };
       if (active) setGeoCoords(resolved);
 
-      // Limit external Nominatim calls & handle failures gracefully
       for (const s of missing.slice(0, 6)) {
         if (!active) break;
         try {
@@ -109,7 +102,7 @@ export function RouteMap({ stops }: RouteMapProps) {
             }
           }
         } catch {
-          // Graceful degradation: core route works even if Nominatim fails or is rate-limited
+          // Graceful degradation when external API fails or is rate-limited
         }
       }
     }
@@ -129,7 +122,6 @@ export function RouteMap({ stops }: RouteMapProps) {
     return out;
   }, [stops, geoCoords]);
 
-  // Project lat/lng onto a 640x280 SVG viewport with clean padding
   const projected = useMemo(() => {
     if (points.length === 0) return [];
     const lats = points.map((p) => p.lat);
@@ -184,19 +176,28 @@ export function RouteMap({ stops }: RouteMapProps) {
     return total;
   }, [points]);
 
+  const selectedStop = useMemo(
+    () => stops.find((s) => s.id === selectedStopId) ?? null,
+    [stops, selectedStopId]
+  );
+
   if (stops.length === 0) return null;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+    <section
+      aria-label="Interactive Route Map"
+      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <MapIcon className="h-4 w-4 text-indigo-600" />
+            <MapIcon className="h-4 w-4 text-indigo-600" aria-hidden="true" />
             Interactive Route Map
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             {points.length} of {stops.length} stops plotted
-            {totalEstimatedKm > 0 && ` · ~${totalEstimatedKm.toLocaleString()} km estimated`}
+            {totalEstimatedKm > 0 &&
+              ` · ~${totalEstimatedKm.toLocaleString()} km estimated`}
           </p>
         </div>
 
@@ -207,9 +208,9 @@ export function RouteMap({ stops }: RouteMapProps) {
             rel="noopener noreferrer"
             className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
           >
-            <Navigation className="h-3.5 w-3.5 text-indigo-600" />
+            <Navigation className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
             Open in Maps
-            <ExternalLink className="h-3 w-3 text-slate-400" />
+            <ExternalLink className="h-3 w-3 text-slate-500" aria-hidden="true" />
           </a>
         )}
       </div>
@@ -219,10 +220,9 @@ export function RouteMap({ stops }: RouteMapProps) {
           <svg
             viewBox="0 0 640 260"
             role="img"
-            aria-label="Multi-stop route map"
+            aria-label={`Multi-stop route map showing ${projected.map((p) => p.stop.name).join(' to ')}`}
             className="h-56 w-full sm:h-64"
           >
-            {/* Subtle coordinate grid */}
             <defs>
               <pattern id="routeGrid" width="32" height="32" patternUnits="userSpaceOnUse">
                 <path
@@ -235,12 +235,11 @@ export function RouteMap({ stops }: RouteMapProps) {
             </defs>
             <rect width="640" height="260" fill="url(#routeGrid)" />
 
-            {/* Route Legs */}
             {projected.map((pt, i) => {
               if (i === 0) return null;
               const prev = projected[i - 1];
               const mode = pt.stop.travel_mode_from_prev ?? 'car';
-              const stroke = MODE_COLORS[mode] ?? '#4f46e5';
+              const stroke = MODE_COLOR_MAP[mode] ?? '#4f46e5';
               const est = estimateLegTravel(prev, pt, mode);
               const midX = (prev.x + pt.x) / 2;
               const midY = (prev.y + pt.y) / 2;
@@ -259,9 +258,9 @@ export function RouteMap({ stops }: RouteMapProps) {
                   {est && (
                     <g transform={`translate(${midX}, ${midY})`}>
                       <rect
-                        x="-26"
+                        x="-30"
                         y="-10"
-                        width="52"
+                        width="60"
                         height="18"
                         rx="9"
                         fill="#ffffff"
@@ -283,7 +282,6 @@ export function RouteMap({ stops }: RouteMapProps) {
               );
             })}
 
-            {/* Stop Markers */}
             {projected.map((pt, i) => {
               const isOrigin = i === 0;
               const isDest = i === projected.length - 1;
@@ -293,13 +291,24 @@ export function RouteMap({ stops }: RouteMapProps) {
                 : isDest
                   ? '#4f46e5'
                   : '#0f172a';
+              const togglePin = () =>
+                setSelectedStopId(isSelected ? null : pt.stop.id);
+
               return (
                 <g
                   key={pt.stop.id}
-                  onClick={() =>
-                    setSelectedStopId(isSelected ? null : pt.stop.id)
-                  }
-                  className="cursor-pointer"
+                  tabIndex={0}
+                  role="button"
+                  aria-pressed={isSelected}
+                  aria-label={`Stop ${i + 1}: ${pt.stop.name}`}
+                  onClick={togglePin}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      togglePin();
+                    }
+                  }}
+                  className="cursor-pointer focus:outline-none"
                 >
                   <circle
                     cx={pt.x}
@@ -335,8 +344,30 @@ export function RouteMap({ stops }: RouteMapProps) {
           </svg>
         </div>
       ) : (
-        <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+        <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-600">
           Add recognizable city names to plot legs automatically, or click Open in Maps above.
+        </div>
+      )}
+
+      {selectedStop && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-950"
+        >
+          <span>
+            <strong>{selectedStop.name}</strong>
+            {selectedStop.arrival_at &&
+              ` · Arrival ${formatDateTimeShort(selectedStop.arrival_at)}`}
+            {selectedStop.notes && ` · ${selectedStop.notes}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelectedStopId(null)}
+            className="font-semibold text-indigo-700 underline"
+          >
+            Dismiss
+          </button>
         </div>
       )}
     </section>

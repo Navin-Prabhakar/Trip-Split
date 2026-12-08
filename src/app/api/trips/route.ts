@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseServerClient } from '@/lib/supabase';
 import { fetchTripBundle, generateJoinCode, sanitizeMember } from '@/lib/trip-server';
+import { jsonError, parseJsonBody } from '@/lib/api-helpers';
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       name?: string;
       origin?: string;
       destination?: string;
@@ -12,7 +13,11 @@ export async function POST(request: Request) {
       end_date?: string;
       base_currency?: string;
       creator_name?: string;
-    };
+    }>(request);
+
+    if (!body) {
+      return jsonError('Invalid JSON request body.', 400);
+    }
 
     const name = body.name?.trim();
     const origin = body.origin?.trim();

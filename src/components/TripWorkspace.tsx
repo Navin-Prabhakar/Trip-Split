@@ -238,13 +238,19 @@ export function TripWorkspace({ tripIdOrCode }: TripWorkspaceProps) {
 
   return (
     <div className="min-h-[100dvh] bg-slate-50 lg:flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:bg-indigo-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Persistent Sidebar */}
       <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white lg:p-5">
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-indigo-600"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-indigo-600"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           All Trips
         </Link>
 
@@ -294,6 +300,7 @@ export function TripWorkspace({ tripIdOrCode }: TripWorkspaceProps) {
               <button
                 key={tab.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex min-h-11 w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                   active
@@ -302,21 +309,21 @@ export function TripWorkspace({ tripIdOrCode }: TripWorkspaceProps) {
                 }`}
               >
                 <span className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-4 w-4" aria-hidden="true" />
                   {tab.label}
                 </span>
                 {tab.id === 'route' && (
-                  <span className={`text-xs ${active ? 'text-indigo-100' : 'text-slate-400'}`}>
+                  <span className={`text-xs ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
                     {stops.length}
                   </span>
                 )}
                 {tab.id === 'expenses' && (
-                  <span className={`text-xs ${active ? 'text-indigo-100' : 'text-slate-400'}`}>
+                  <span className={`text-xs ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
                     {expenses.length}
                   </span>
                 )}
                 {tab.id === 'group' && (
-                  <span className={`text-xs ${active ? 'text-indigo-100' : 'text-slate-400'}`}>
+                  <span className={`text-xs ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
                     {members.length}
                   </span>
                 )}
@@ -449,7 +456,10 @@ export function TripWorkspace({ tripIdOrCode }: TripWorkspaceProps) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 p-4 pb-28 sm:p-6 lg:pb-8">
+        <main
+          id="main-content"
+          className="mx-auto w-full max-w-5xl flex-1 p-4 pb-28 sm:p-6 lg:pb-8"
+        >
           {/* Prompt direct URL visitors to join so their actions & join_at are tracked */}
           {!currentMember && (
             <section className="mb-6 rounded-2xl border border-indigo-200 bg-indigo-50 p-4">
@@ -591,12 +601,13 @@ export function TripWorkspace({ tripIdOrCode }: TripWorkspaceProps) {
               <button
                 key={tab.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
-                  active ? 'text-indigo-600' : 'text-slate-500'
+                  active ? 'text-indigo-600' : 'text-slate-600'
                 }`}
               >
-                <Icon className="h-5 w-5" />
+                <Icon className="h-5 w-5" aria-hidden="true" />
                 <span>{tab.label}</span>
               </button>
             );

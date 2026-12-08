@@ -1,49 +1,29 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseServerClient } from '@/lib/supabase';
+import { fetchTripBundle, isUuid } from '@/lib/trip-server';
 import {
-  fetchTripBundle,
-  fetchTripByIdOrCode,
-  isUuid,
-  verifyTripMemberFromHeaders,
-} from '@/lib/trip-server';
+  jsonError,
+  parseJsonBody,
+  requireTripAndActor,
+  VALID_TRAVEL_MODES,
+} from '@/lib/api-helpers';
 import type { TravelMode } from '@/types/trip';
 
 type RouteContext = { params: Promise<{ id: string; stopId: string }> };
 
-const VALID_MODES = new Set<TravelMode>([
-  'car',
-  'bus',
-  'train',
-  'flight',
-  'bike',
-  'walking',
-]);
-
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const { id, stopId } = await context.params;
-    if (!isUuid(stopId)) {
-      return NextResponse.json({ error: 'Invalid stop ID.' }, { status: 400 });
-    }
+    if (!isUuid(stopId)) return jsonError('Invalid stop ID.', 400);
 
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
-    }
-    if (trip.status === 'closed') {
-      return NextResponse.json(
-        { error: 'This trip is closed. Reopen it to edit stops.' },
-        { status: 400 }
-      );
-    }
-
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.status !== 'active') {
-      return NextResponse.json(
-        { error: 'Only active trip members can edit stops.' },
-        { status: 403 }
-      );
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireActiveTrip: true,
+      requireActiveMember: true,
+      closedMessage: 'This trip is closed. Reopen it to edit stops.',
+      forbiddenMessage: 'Only active trip members can edit stops.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip } = guard;
 
     const supabase = getSupabaseServerClient();
     const { data: existing, error: fetchError } = await supabase
@@ -53,11 +33,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       .eq('trip_id', trip.id)
       .maybeSingle();
 
-    if (fetchError || !existing) {
-      return NextResponse.json({ error: 'Stop not found.' }, { status: 404 });
-    }
+    if (fetchError || !existing) return jsonError('Stop not found.', 404);
 
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       name?: string;
       arrival_at?: string | null;
       departure_at?: string | null;
@@ -65,13 +43,16 @@ export async function PATCH(request: Request, context: RouteContext) {
       notes?: string | null;
       travel_mode_from_prev?: TravelMode | null;
       expectedVersion?: number;
-    };
+    }>(request);
+
+    if (!body) return jsonError('Invalid JSON request body.', 400);
 
     const nextMode =
       existing.order_index === 0
         ? null
         : body.travel_mode_from_prev !== undefined
-          ? body.travel_mode_from_prev && VALID_MODES.has(body.travel_mode_from_prev)
+          ? body.travel_mode_from_prev &&
+            VALID_TRAVEL_MODES.has(body.travel_mode_from_prev)
             ? body.travel_mode_from_prev
             : existing.travel_mode_from_prev
           : existing.travel_mode_from_prev;
@@ -120,9 +101,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       .select('id')
       .maybeSingle();
 
-    if (updateError) {
-      return NextResponse.json({ error: updateError.message }, { status: 500 });
-    }
+    if (updateError) return jsonError(updateError.message, 500);
 
     if (!updated) {
       const bundle = await fetchTripBundle(trip.id);
@@ -145,35 +124,23 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
   try {
     const { id, stopId } = await context.params;
-    if (!isUuid(stopId)) {
-      return NextResponse.json({ error: 'Invalid stop ID.' }, { status: 400 });
-    }
+    if (!isUuid(stopId)) return jsonError('Invalid stop ID.', 400);
 
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
-    }
-    if (trip.status === 'closed') {
-      return NextResponse.json(
-        { error: 'This trip is closed. Reopen it to remove stops.' },
-        { status: 400 }
-      );
-    }
-
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.status !== 'active') {
-      return NextResponse.json(
-        { error: 'Only active trip members can remove stops.' },
-        { status: 403 }
-      );
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireActiveTrip: true,
+      requireActiveMember: true,
+      closedMessage: 'This trip is closed. Reopen it to remove stops.',
+      forbiddenMessage: 'Only active trip members can remove stops.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip } = guard;
 
     const supabase = getSupabaseServerClient();
     const { count } = await supabase
@@ -182,9 +149,9 @@ export async function DELETE(request: Request, context: RouteContext) {
       .eq('trip_id', trip.id);
 
     if ((count ?? 0) <= 2) {
-      return NextResponse.json(
-        { error: 'A route requires at least an origin and a destination (2 stops).' },
-        { status: 400 }
+      return jsonError(
+        'A route requires at least an origin and a destination (2 stops).',
+        400
       );
     }
 
@@ -193,14 +160,12 @@ export async function DELETE(request: Request, context: RouteContext) {
       p_stop_id: stopId,
     });
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    if (error) return jsonError(error.message, 500);
 
     const bundle = await fetchTripBundle(trip.id);
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }

@@ -13,6 +13,8 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
+import { CURRENCIES } from '@/lib/constants';
+import { extractJoinCode, plusDaysIso, todayIso } from '@/lib/date-utils';
 import {
   getRecentTrips,
   recordRecentTrip,
@@ -22,25 +24,6 @@ import {
   type RecentTripEntry,
 } from '@/lib/client-session';
 import type { TripBundle } from '@/types/trip';
-
-const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'SGD', 'AED', 'THB', 'JPY'];
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function plusDaysIso(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function extractJoinCode(input: string): string {
-  const trimmed = input.trim();
-  const match = trimmed.match(/\/join\/([A-Za-z0-9-]+)/i);
-  if (match?.[1]) return match[1].toUpperCase();
-  return trimmed.toUpperCase();
-}
 
 export default function HomePage() {
   const router = useRouter();
@@ -221,19 +204,28 @@ export default function HomePage() {
 
   return (
     <div className="min-h-[100dvh] bg-slate-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:bg-indigo-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
       {/* Top Header */}
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
+            <div
+              aria-hidden="true"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs"
+            >
               <Compass className="h-5 w-5" />
             </div>
             <div>
               <span className="text-lg font-bold tracking-tight text-slate-900">
                 TripSplit
               </span>
-              <p className="text-xs text-slate-500">
-                Multi-Stop Planner & Smart Settlement
+              <p className="text-xs text-slate-600">
+                Multi-Stop Planner &amp; Smart Settlement
               </p>
             </div>
           </div>
@@ -243,7 +235,10 @@ export default function HomePage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
+      <main
+        id="main-content"
+        className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12"
+      >
         {/* Hero */}
         <section className="mx-auto max-w-3xl text-center">
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
@@ -555,11 +550,11 @@ export default function HomePage() {
 
             {/* Recent Trips */}
             <div className="flex-1 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">
+              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-600">
                 Recent Trips on This Device
-              </h3>
+              </h2>
               {recentTrips.length === 0 ? (
-                <p className="mt-3 text-sm text-slate-500">
+                <p className="mt-3 text-sm text-slate-600">
                   Trips you create or join will appear here for 1-tap access.
                 </p>
               ) : (
@@ -574,12 +569,15 @@ export default function HomePage() {
                           <p className="truncate text-sm font-semibold text-slate-900">
                             {t.name}
                           </p>
-                          <p className="truncate text-xs text-slate-500">
+                          <p className="truncate text-xs text-slate-600">
                             {t.origin} → {t.destination} ·{' '}
                             <span className="font-mono">{t.join_code}</span>
                           </p>
                         </div>
-                        <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+                        <ArrowRight
+                          className="h-4 w-4 shrink-0 text-slate-500"
+                          aria-hidden="true"
+                        />
                       </Link>
                     </li>
                   ))}

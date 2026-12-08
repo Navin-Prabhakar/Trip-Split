@@ -1,47 +1,29 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseServerClient } from '@/lib/supabase';
+import { fetchTripBundle, isUuid } from '@/lib/trip-server';
 import {
-  fetchTripBundle,
-  fetchTripByIdOrCode,
-  isUuid,
-  verifyTripMemberFromHeaders,
-} from '@/lib/trip-server';
+  jsonError,
+  parseJsonBody,
+  requireTripAndActor,
+  VALID_TRAVEL_MODES,
+} from '@/lib/api-helpers';
 import type { TravelMode } from '@/types/trip';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-const VALID_MODES = new Set<TravelMode>([
-  'car',
-  'bus',
-  'train',
-  'flight',
-  'bike',
-  'walking',
-]);
-
 export async function POST(request: Request, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
-    }
-    if (trip.status === 'closed') {
-      return NextResponse.json(
-        { error: 'This trip is closed. Reopen it to edit the route.' },
-        { status: 400 }
-      );
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireActiveTrip: true,
+      requireActiveMember: true,
+      closedMessage: 'This trip is closed. Reopen it to edit the route.',
+      forbiddenMessage: 'Only active trip members can modify the route.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip } = guard;
 
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.status !== 'active') {
-      return NextResponse.json(
-        { error: 'Only active trip members can modify the route.' },
-        { status: 403 }
-      );
-    }
-
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       name?: string;
       insertIndex?: number;
       travel_mode_from_prev?: TravelMode | null;
@@ -51,18 +33,17 @@ export async function POST(request: Request, context: RouteContext) {
       notes?: string | null;
       latitude?: number | null;
       longitude?: number | null;
-    };
+    }>(request);
+
+    if (!body) return jsonError('Invalid JSON request body.', 400);
 
     const name = body.name?.trim();
-    if (!name) {
-      return NextResponse.json(
-        { error: 'Stop name is required.' },
-        { status: 400 }
-      );
+    if (!name || name.length > 140) {
+      return jsonError('Stop name is required (max 140 characters).', 400);
     }
 
     const mode =
-      body.travel_mode_from_prev && VALID_MODES.has(body.travel_mode_from_prev)
+      body.travel_mode_from_prev && VALID_TRAVEL_MODES.has(body.travel_mode_from_prev)
         ? body.travel_mode_from_prev
         : 'car';
 
@@ -76,10 +57,7 @@ export async function POST(request: Request, context: RouteContext) {
       body.duration_minutes !== undefined &&
       (!Number.isFinite(body.duration_minutes) || body.duration_minutes < 0)
     ) {
-      return NextResponse.json(
-        { error: 'Duration must be a non-negative number of minutes.' },
-        { status: 400 }
-      );
+      return jsonError('Duration must be a non-negative number of minutes.', 400);
     }
 
     const supabase = getSupabaseServerClient();
@@ -100,54 +78,40 @@ export async function POST(request: Request, context: RouteContext) {
       p_longitude: typeof body.longitude === 'number' ? body.longitude : null,
     });
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    if (error) return jsonError(error.message, 500);
 
     const bundle = await fetchTripBundle(trip.id);
     return NextResponse.json({ bundle }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }
 
 export async function PUT(request: Request, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const trip = await fetchTripByIdOrCode(id);
-    if (!trip) {
-      return NextResponse.json({ error: 'Trip not found.' }, { status: 404 });
-    }
-    if (trip.status === 'closed') {
-      return NextResponse.json(
-        { error: 'This trip is closed. Reopen it to reorder stops.' },
-        { status: 400 }
-      );
-    }
+    const guard = await requireTripAndActor(id, request.headers, {
+      requireActiveTrip: true,
+      requireActiveMember: true,
+      closedMessage: 'This trip is closed. Reopen it to reorder stops.',
+      forbiddenMessage: 'Only active trip members can reorder stops.',
+    });
+    if (!guard.ok) return guard.response;
+    const { trip } = guard;
 
-    const actor = await verifyTripMemberFromHeaders(trip.id, request.headers);
-    if (!actor || actor.status !== 'active') {
-      return NextResponse.json(
-        { error: 'Only active trip members can reorder stops.' },
-        { status: 403 }
-      );
-    }
-
-    const body = (await request.json()) as {
+    const body = await parseJsonBody<{
       stopIds?: string[];
       expectedTripVersion?: number;
-    };
+    }>(request);
 
     if (
+      !body ||
       !Array.isArray(body.stopIds) ||
       body.stopIds.length === 0 ||
       body.stopIds.some((sid) => !isUuid(sid))
     ) {
-      return NextResponse.json(
-        { error: 'Valid stopIds array is required.' },
-        { status: 400 }
-      );
+      return jsonError('Valid stopIds array is required.', 400);
     }
 
     const expectedVersion =
@@ -177,13 +141,13 @@ export async function PUT(request: Request, context: RouteContext) {
           { status: 409 }
         );
       }
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return jsonError(error.message, 500);
     }
 
     const bundle = await fetchTripBundle(trip.id);
     return NextResponse.json({ bundle });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonError(message, 500);
   }
 }
