@@ -99,3 +99,26 @@ export function authHeadersForTrip(tripId: string): Record<string, string> {
     'x-member-token': session.sessionToken,
   };
 }
+
+/**
+ * Persists a member's active trip session, recent trip shortcut, and optional demo perspectives.
+ */
+export function persistTripSession(params: {
+  trip: RecentTripEntry;
+  member: { id: string; name: string };
+  sessionToken: string;
+  demoSessions?: DemoMemberSession[];
+}): StoredTripSession {
+  const session: StoredTripSession = {
+    tripId: params.trip.id,
+    memberId: params.member.id,
+    sessionToken: params.sessionToken,
+    memberName: params.member.name,
+  };
+  saveStoredSession(session);
+  recordRecentTrip(params.trip);
+  if (params.demoSessions) {
+    saveDemoSessions(params.trip.id, params.demoSessions);
+  }
+  return session;
+}

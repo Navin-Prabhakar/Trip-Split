@@ -1,125 +1,28 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ExternalLink, Map as MapIcon, Navigation } from 'lucide-react';
 import type { Stop } from '@/types/trip';
+import { useStopCoordinates } from '@/hooks/useStopCoordinates';
 import { MODE_COLOR_MAP } from '@/lib/constants';
 import { formatDateTimeShort } from '@/lib/date-utils';
-import { estimateLegTravel, lookupCitySuggestion } from '@/lib/suggestions';
+import { estimateLegTravel } from '@/lib/suggestions';
 
 interface RouteMapProps {
   stops: Stop[];
 }
 
-interface CoordPoint {
-  stop: Stop;
-  lat: number;
-  lng: number;
-}
-
-const GEO_CACHE_KEY = 'tripsplit:geocache:v1';
-
-function readGeoCache(): Record<string, { lat: number; lng: number }> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(GEO_CACHE_KEY);
-    return raw
-      ? (JSON.parse(raw) as Record<string, { lat: number; lng: number }>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeGeoCache(cache: Record<string, { lat: number; lng: number }>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cache));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
 export function RouteMap({ stops }: RouteMapProps) {
-  const [geoCoords, setGeoCoords] = useState<
-    Record<string, { lat: number; lng: number }>
-  >({});
+  const geoCoords = useStopCoordinates(stops);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const cache = readGeoCache();
-    const missing: Stop[] = [];
-
-    const initial: Record<string, { lat: number; lng: number }> = {};
-    for (const s of stops) {
-      if (typeof s.latitude === 'number' && typeof s.longitude === 'number') {
-        initial[s.id] = { lat: s.latitude, lng: s.longitude };
-        continue;
-      }
-      const known = lookupCitySuggestion(s.name);
-      if (known) {
-        initial[s.id] = { lat: known.lat, lng: known.lng };
-        continue;
-      }
-      const cacheKey = s.name.trim().toLowerCase();
-      if (cache[cacheKey]) {
-        initial[s.id] = cache[cacheKey];
-        continue;
-      }
-      missing.push(s);
-    }
-
-    async function fetchMissing() {
-      const resolved = { ...initial };
-      if (active) setGeoCoords(resolved);
-
-      for (const s of missing.slice(0, 6)) {
-        if (!active) break;
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 3500);
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(s.name)}`,
-            {
-              signal: controller.signal,
-              headers: { Accept: 'application/json' },
-            }
-          );
-          clearTimeout(timer);
-          if (!res.ok) continue;
-          const items = (await res.json()) as Array<{ lat: string; lon: string }>;
-          if (items[0]) {
-            const point = {
-              lat: Number(items[0].lat),
-              lng: Number(items[0].lon),
-            };
-            if (Number.isFinite(point.lat) && Number.isFinite(point.lng)) {
-              resolved[s.id] = point;
-              cache[s.name.trim().toLowerCase()] = point;
-              writeGeoCache(cache);
-              if (active) setGeoCoords({ ...resolved });
-            }
-          }
-        } catch {
-          // Graceful degradation when external API fails or is rate-limited
-        }
-      }
-    }
-
-    void fetchMissing();
-    return () => {
-      active = false;
-    };
-  }, [stops]);
-
-  const points: CoordPoint[] = useMemo(() => {
-    const out: CoordPoint[] = [];
-    for (const s of stops) {
-      const c = geoCoords[s.id];
-      if (c) out.push({ stop: s, lat: c.lat, lng: c.lng });
-    }
-    return out;
+  const points = useMemo(() => {
+    return stops
+      .map((stop) => {
+        const coords = geoCoords[stop.id];
+        return coords ? { stop, ...coords } : null;
+      })
+      .filter((item): item is { stop: Stop; lat: number; lng: number } => item !== null);
   }, [stops, geoCoords]);
 
   const projected = useMemo(() => {
@@ -139,17 +42,17 @@ export function RouteMap({ stops }: RouteMapProps) {
     const padX = 64;
     const padY = 44;
 
-    return points.map((p) => {
-      const x =
+    return points.map((p) => ({
+      ...p,
+      x:
         points.length === 1
           ? width / 2
-          : padX + ((p.lng - minLng) / spanLng) * (width - padX * 2);
-      const y =
+          : padX + ((p.lng - minLng) / spanLng) * (width - padX * 2),
+      y:
         points.length === 1
           ? height / 2
-          : height - padY - ((p.lat - minLat) / spanLat) * (height - padY * 2);
-      return { ...p, x, y };
-    });
+          : height - padY - ((p.lat - minLat) / spanLat) * (height - padY * 2),
+    }));
   }, [points]);
 
   const googleMapsUrl = useMemo(() => {
@@ -286,11 +189,7 @@ export function RouteMap({ stops }: RouteMapProps) {
               const isOrigin = i === 0;
               const isDest = i === projected.length - 1;
               const isSelected = selectedStopId === pt.stop.id;
-              const fill = isOrigin
-                ? '#059669'
-                : isDest
-                  ? '#4f46e5'
-                  : '#0f172a';
+              const fill = isOrigin ? '#059669' : isDest ? '#4f46e5' : '#0f172a';
               const togglePin = () =>
                 setSelectedStopId(isSelected ? null : pt.stop.id);
 

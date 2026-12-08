@@ -2,10 +2,11 @@
 
 import { useState } from 'react';
 import type { Stop, TravelMode, Trip, TripBundle } from '@/types/trip';
+import { apiRequest } from '@/lib/api-client';
 import { TRAVEL_MODES } from '@/lib/constants';
 import { toLocalDatetimeInput } from '@/lib/date-utils';
-import { authHeadersForTrip } from '@/lib/client-session';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
+import { StatusAlert } from '@/components/StatusAlert';
 
 interface StopModalProps {
   trip: Trip;
@@ -70,80 +71,51 @@ export function StopModal({
     setError(null);
     setSaving(true);
 
-    try {
-      const parsedDuration =
-        durationMinutes.trim() !== '' ? Number(durationMinutes) : null;
+    const parsedDuration =
+      durationMinutes.trim() !== '' ? Number(durationMinutes) : null;
+    const arrivalIso = arrivalAt ? new Date(arrivalAt).toISOString() : null;
+    const departureIso = departureAt ? new Date(departureAt).toISOString() : null;
 
-      if (editingStop) {
-        const res = await fetch(
-          `/api/trips/${trip.id}/stops/${editingStop.id}`,
-          {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              ...authHeadersForTrip(trip.id),
-            },
-            body: JSON.stringify({
-              name: name.trim(),
-              arrival_at: arrivalAt ? new Date(arrivalAt).toISOString() : null,
-              departure_at: departureAt
-                ? new Date(departureAt).toISOString()
-                : null,
-              duration_minutes: parsedDuration,
-              notes: notes.trim() || null,
-              travel_mode_from_prev:
-                editingStop.order_index === 0 ? null : travelMode,
-              expectedVersion: editingStop.version,
-            }),
-          }
-        );
-        const json = (await res.json()) as {
-          bundle?: TripBundle;
-          error?: string;
-        };
-        if (json.bundle) onBundleUpdate(json.bundle);
-        if (!res.ok) {
-          setError(json.error || 'Could not update stop.');
-          return;
+    const url = editingStop
+      ? `/api/trips/${trip.id}/stops/${editingStop.id}`
+      : `/api/trips/${trip.id}/stops`;
+
+    const payload = editingStop
+      ? {
+          name: name.trim(),
+          arrival_at: arrivalIso,
+          departure_at: departureIso,
+          duration_minutes: parsedDuration,
+          notes: notes.trim() || null,
+          travel_mode_from_prev: editingStop.order_index === 0 ? null : travelMode,
+          expectedVersion: editingStop.version,
         }
-        onClose();
-        onSuccessNotice('Stop updated');
-      } else {
-        const res = await fetch(`/api/trips/${trip.id}/stops`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...authHeadersForTrip(trip.id),
-          },
-          body: JSON.stringify({
-            name: name.trim(),
-            insertIndex,
-            travel_mode_from_prev: insertIndex === 0 ? null : travelMode,
-            arrival_at: arrivalAt ? new Date(arrivalAt).toISOString() : null,
-            departure_at: departureAt
-              ? new Date(departureAt).toISOString()
-              : null,
-            duration_minutes: parsedDuration,
-            notes: notes.trim() || null,
-          }),
-        });
-        const json = (await res.json()) as {
-          bundle?: TripBundle;
-          error?: string;
+      : {
+          name: name.trim(),
+          insertIndex,
+          travel_mode_from_prev: insertIndex === 0 ? null : travelMode,
+          arrival_at: arrivalIso,
+          departure_at: departureIso,
+          duration_minutes: parsedDuration,
+          notes: notes.trim() || null,
         };
-        if (!res.ok) {
-          setError(json.error || 'Could not add stop.');
-          return;
-        }
-        if (json.bundle) onBundleUpdate(json.bundle);
-        onClose();
-        onSuccessNotice(`Added ${name.trim()} to route`);
-      }
-    } catch {
-      setError('Network error while saving stop.');
-    } finally {
-      setSaving(false);
+
+    const res = await apiRequest<{ bundle?: TripBundle; error?: string }>(url, {
+      method: editingStop ? 'PATCH' : 'POST',
+      tripId: trip.id,
+      body: payload,
+      fallbackError: editingStop ? 'Could not update stop.' : 'Could not add stop.',
+    });
+    setSaving(false);
+
+    if (res.ok && res.data.bundle) {
+      onBundleUpdate(res.data.bundle);
+      onClose();
+      onSuccessNotice(editingStop ? 'Stop updated' : `Added ${name.trim()} to route`);
+      return;
     }
+    if (!res.ok && res.data?.bundle) onBundleUpdate(res.data.bundle);
+    setError(res.ok ? 'Could not save stop.' : res.error);
   };
 
   return (
@@ -155,22 +127,11 @@ export function StopModal({
       maxWidthClass="w-[min(94vw,32rem)]"
       onClose={onClose}
     >
-      {error && (
-        <div
-          role="alert"
-          aria-live="polite"
-          className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
-        >
-          {error}
-        </div>
-      )}
+      <StatusAlert message={error} className="mb-4" />
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label
-            htmlFor="stop-name"
-            className="mb-1 block text-sm font-medium text-slate-700"
-          >
+          <label htmlFor="stop-name" className="mb-1 block text-sm font-medium text-slate-700">
             Stop Name
           </label>
           <input
@@ -216,10 +177,7 @@ export function StopModal({
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label
-              htmlFor="stop-arrival"
-              className="mb-1 block text-xs font-medium text-slate-700"
-            >
+            <label htmlFor="stop-arrival" className="mb-1 block text-xs font-medium text-slate-700">
               Planned Arrival
             </label>
             <input
@@ -234,10 +192,7 @@ export function StopModal({
             />
           </div>
           <div>
-            <label
-              htmlFor="stop-departure"
-              className="mb-1 block text-xs font-medium text-slate-700"
-            >
+            <label htmlFor="stop-departure" className="mb-1 block text-xs font-medium text-slate-700">
               Planned Departure
             </label>
             <input
@@ -254,10 +209,7 @@ export function StopModal({
         </div>
 
         <div>
-          <label
-            htmlFor="stop-duration"
-            className="mb-1 block text-xs font-medium text-slate-700"
-          >
+          <label htmlFor="stop-duration" className="mb-1 block text-xs font-medium text-slate-700">
             Duration of Stay (minutes, optional)
           </label>
           <input
@@ -272,10 +224,7 @@ export function StopModal({
         </div>
 
         <div>
-          <label
-            htmlFor="stop-notes"
-            className="mb-1 block text-xs font-medium text-slate-700"
-          >
+          <label htmlFor="stop-notes" className="mb-1 block text-xs font-medium text-slate-700">
             Notes (hotel, meeting point, spots to visit)
           </label>
           <textarea

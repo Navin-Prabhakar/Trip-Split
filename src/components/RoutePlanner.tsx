@@ -3,8 +3,9 @@
 import { useState } from 'react';
 import { MapPin, Plus } from 'lucide-react';
 import type { Member, Stop, TravelMode, Trip, TripBundle } from '@/types/trip';
-import { authHeadersForTrip } from '@/lib/client-session';
+import { apiRequest } from '@/lib/api-client';
 import { RouteMap } from '@/components/RouteMap';
+import { StatusAlert } from '@/components/StatusAlert';
 import { StopCard } from '@/components/StopCard';
 import { StopModal } from '@/components/StopModal';
 
@@ -60,33 +61,25 @@ export function RoutePlanner({
     if (!canEdit || stop.travel_mode_from_prev === nextMode) return;
     setError(null);
     setBusyStopId(stop.id);
-    try {
-      const res = await fetch(`/api/trips/${trip.id}/stops/${stop.id}`, {
+
+    const res = await apiRequest<{ bundle?: TripBundle; error?: string }>(
+      `/api/trips/${trip.id}/stops/${stop.id}`,
+      {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeadersForTrip(trip.id),
-        },
-        body: JSON.stringify({
-          travel_mode_from_prev: nextMode,
-          expectedVersion: stop.version,
-        }),
-      });
-      const json = (await res.json()) as {
-        bundle?: TripBundle;
-        error?: string;
-      };
-      if (json.bundle) onBundleUpdate(json.bundle);
-      if (!res.ok) {
-        setError(json.error || 'Failed to save travel mode.');
-        return;
+        tripId: trip.id,
+        body: { travel_mode_from_prev: nextMode, expectedVersion: stop.version },
+        fallbackError: 'Failed to save travel mode.',
       }
+    );
+    setBusyStopId(null);
+
+    if (res.ok && res.data.bundle) {
+      onBundleUpdate(res.data.bundle);
       showNotice('Travel mode updated');
-    } catch {
-      setError('Network error while updating travel mode.');
-    } finally {
-      setBusyStopId(null);
+      return;
     }
+    if (!res.ok && res.data?.bundle) onBundleUpdate(res.data.bundle);
+    setError(res.ok ? 'Failed to save travel mode.' : res.error);
   };
 
   const handleMoveStop = async (index: number, direction: -1 | 1) => {
@@ -99,63 +92,54 @@ export function RoutePlanner({
     const [moved] = nextOrder.splice(index, 1);
     nextOrder.splice(targetIdx, 0, moved);
 
-    try {
-      const res = await fetch(`/api/trips/${trip.id}/stops`, {
+    const res = await apiRequest<{ bundle?: TripBundle; error?: string }>(
+      `/api/trips/${trip.id}/stops`,
+      {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeadersForTrip(trip.id),
-        },
-        body: JSON.stringify({
+        tripId: trip.id,
+        body: {
           stopIds: nextOrder.map((s) => s.id),
           expectedTripVersion: trip.version,
-        }),
-      });
-      const json = (await res.json()) as {
-        bundle?: TripBundle;
-        error?: string;
-      };
-      if (json.bundle) {
-        onBundleUpdate(json.bundle);
-      } else {
-        await onRefresh();
+        },
+        fallbackError: 'Could not reorder stops.',
       }
-      if (!res.ok) {
-        setError(json.error || 'Could not reorder stops.');
-        return;
-      }
+    );
+    setReordering(false);
+
+    if (res.ok && res.data.bundle) {
+      onBundleUpdate(res.data.bundle);
       showNotice('Route order updated');
-    } catch {
-      setError('Network error while reordering stops.');
-    } finally {
-      setReordering(false);
+      return;
     }
+    if (!res.ok && res.data?.bundle) {
+      onBundleUpdate(res.data.bundle);
+    } else {
+      await onRefresh();
+    }
+    setError(res.ok ? 'Could not reorder stops.' : res.error);
   };
 
   const handleDeleteStop = async (stop: Stop) => {
     if (!canEdit || stops.length <= 2) return;
     setError(null);
     setBusyStopId(stop.id);
-    try {
-      const res = await fetch(`/api/trips/${trip.id}/stops/${stop.id}`, {
+
+    const res = await apiRequest<{ bundle?: TripBundle; error?: string }>(
+      `/api/trips/${trip.id}/stops/${stop.id}`,
+      {
         method: 'DELETE',
-        headers: authHeadersForTrip(trip.id),
-      });
-      const json = (await res.json()) as {
-        bundle?: TripBundle;
-        error?: string;
-      };
-      if (!res.ok) {
-        setError(json.error || 'Could not remove stop.');
-        return;
+        tripId: trip.id,
+        fallbackError: 'Could not remove stop.',
       }
-      if (json.bundle) onBundleUpdate(json.bundle);
-      showNotice(`Removed ${stop.name}`);
-    } catch {
-      setError('Network error while removing stop.');
-    } finally {
-      setBusyStopId(null);
+    );
+    setBusyStopId(null);
+
+    if (!res.ok) {
+      setError(res.error);
+      return;
     }
+    if (res.data.bundle) onBundleUpdate(res.data.bundle);
+    showNotice(`Removed ${stop.name}`);
   };
 
   return (
@@ -184,9 +168,10 @@ export function RoutePlanner({
       </div>
 
       {trip.status === 'closed' && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          This trip is closed. Route editing is locked unless an Admin reopens the trip.
-        </div>
+        <StatusAlert
+          variant="warning"
+          message="This trip is closed. Route editing is locked unless an Admin reopens the trip."
+        />
       )}
 
       {currentMember?.status === 'left' && (
@@ -195,25 +180,8 @@ export function RoutePlanner({
         </div>
       )}
 
-      {error && (
-        <div
-          role="alert"
-          aria-live="polite"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-        >
-          {error}
-        </div>
-      )}
-
-      {notice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800"
-        >
-          {notice}
-        </div>
-      )}
+      <StatusAlert message={error} />
+      <StatusAlert variant="notice" message={notice} />
 
       <RouteMap stops={stops} />
 

@@ -3,8 +3,8 @@
 import { useState } from 'react';
 import { Settings } from 'lucide-react';
 import type { Trip } from '@/types/trip';
+import { apiRequest } from '@/lib/api-client';
 import { CURRENCIES } from '@/lib/constants';
-import { authHeadersForTrip } from '@/lib/client-session';
 
 interface TripSettingsCardProps {
   trip: Trip;
@@ -30,37 +30,31 @@ export function TripSettingsCard({
     e.preventDefault();
     setSettingsSaved(false);
     setSavingSettings(true);
-    try {
-      const res = await fetch(`/api/trips/${trip.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeadersForTrip(trip.id),
-        },
-        body: JSON.stringify({
-          name: tripName,
-          origin,
-          destination,
-          start_date: startDate,
-          end_date: endDate,
-          base_currency: baseCurrency,
-          expectedVersion: trip.version,
-        }),
-      });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        onError(json.error || 'Failed to update trip settings.');
-        await onRefresh();
-        return;
-      }
-      setSettingsSaved(true);
+
+    const res = await apiRequest(`/api/trips/${trip.id}`, {
+      method: 'PATCH',
+      tripId: trip.id,
+      body: {
+        name: tripName,
+        origin,
+        destination,
+        start_date: startDate,
+        end_date: endDate,
+        base_currency: baseCurrency,
+        expectedVersion: trip.version,
+      },
+      fallbackError: 'Failed to update trip settings.',
+    });
+    setSavingSettings(false);
+
+    if (!res.ok) {
+      onError(res.error);
       await onRefresh();
-      setTimeout(() => setSettingsSaved(false), 2500);
-    } catch {
-      onError('Network error while saving settings.');
-    } finally {
-      setSavingSettings(false);
+      return;
     }
+    setSettingsSaved(true);
+    await onRefresh();
+    setTimeout(() => setSettingsSaved(false), 2500);
   };
 
   return (

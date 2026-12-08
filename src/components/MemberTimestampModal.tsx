@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import type { Member } from '@/types/trip';
+import { apiRequest } from '@/lib/api-client';
 import { toLocalDatetimeInput } from '@/lib/date-utils';
-import { authHeadersForTrip } from '@/lib/client-session';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
 
 interface MemberTimestampModalProps {
@@ -33,41 +33,35 @@ export function MemberTimestampModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    try {
-      const payload =
-        mode === 'leave'
-          ? {
-              status: 'left',
-              left_at: timestamp
-                ? new Date(timestamp).toISOString()
-                : new Date().toISOString(),
-            }
-          : {
-              joined_at: timestamp
-                ? new Date(timestamp).toISOString()
-                : member.joined_at,
-            };
 
-      const res = await fetch(`/api/trips/${tripId}/members/${member.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeadersForTrip(tripId),
-        },
-        body: JSON.stringify(payload),
-      });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        onError(json.error || 'Failed to update member.');
-        return;
-      }
-      onClose();
-      await onRefresh();
-    } catch {
-      onError('Network error while updating member.');
-    } finally {
-      setSaving(false);
+    const payload =
+      mode === 'leave'
+        ? {
+            status: 'left',
+            left_at: timestamp
+              ? new Date(timestamp).toISOString()
+              : new Date().toISOString(),
+          }
+        : {
+            joined_at: timestamp
+              ? new Date(timestamp).toISOString()
+              : member.joined_at,
+          };
+
+    const res = await apiRequest(`/api/trips/${tripId}/members/${member.id}`, {
+      method: 'PATCH',
+      tripId,
+      body: payload,
+      fallbackError: 'Failed to update member.',
+    });
+    setSaving(false);
+
+    if (!res.ok) {
+      onError(res.error);
+      return;
     }
+    onClose();
+    await onRefresh();
   };
 
   return (

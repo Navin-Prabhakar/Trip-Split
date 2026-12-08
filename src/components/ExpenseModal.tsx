@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { AlertCircle, ShieldAlert } from 'lucide-react';
 import type {
   Expense,
   ExpenseCategory,
@@ -10,7 +9,7 @@ import type {
   Trip,
   TripBundle,
 } from '@/types/trip';
-import { CATEGORY_META } from '@/lib/constants';
+import { apiRequest } from '@/lib/api-client';
 import { toLocalDatetimeInput } from '@/lib/date-utils';
 import {
   computeEqualSplit,
@@ -18,11 +17,12 @@ import {
   fromMinorUnits,
   getCurrencyExponent,
   getEligibleMembersForExpense,
-  isMemberEligibleAtDate,
   toMinorUnits,
 } from '@/lib/finance';
-import { authHeadersForTrip } from '@/lib/client-session';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
+import { ExpenseFormFields } from '@/components/ExpenseFormFields';
+import { ExpenseParticipantList } from '@/components/ExpenseParticipantList';
+import { StatusAlert } from '@/components/StatusAlert';
 
 interface ExpenseModalProps {
   trip: Trip;
@@ -104,10 +104,7 @@ export function ExpenseModal({
     if (!editingExpense && nextLocalDate) {
       const parsed = new Date(nextLocalDate);
       if (!Number.isNaN(parsed.getTime())) {
-        const nextElig = getEligibleMembersForExpense(
-          members,
-          parsed.toISOString()
-        );
+        const nextElig = getEligibleMembersForExpense(members, parsed.toISOString());
         setSelectedIds(nextElig.eligibleIds);
         setAdminOverrideIds([]);
       }
@@ -126,22 +123,12 @@ export function ExpenseModal({
 
   const equalPreviewMap = useMemo(() => {
     const map = new Map<string, number>();
-    if (
-      splitType !== 'equal' ||
-      parsedAmountMinor <= 0 ||
-      selectedIds.length === 0
-    ) {
+    if (splitType !== 'equal' || parsedAmountMinor <= 0 || selectedIds.length === 0) {
       return map;
     }
     try {
-      const shares = computeEqualSplit(
-        parsedAmountMinor,
-        selectedIds,
-        paidByMemberId
-      );
-      for (const s of shares) {
-        map.set(s.memberId, s.shareMinor);
-      }
+      const shares = computeEqualSplit(parsedAmountMinor, selectedIds, paidByMemberId);
+      for (const s of shares) map.set(s.memberId, s.shareMinor);
     } catch {
       // Ignore incomplete preview state
     }
@@ -161,21 +148,14 @@ export function ExpenseModal({
 
   const toggleParticipant = (memberId: string, isNaturallyEligible: boolean) => {
     if (!isNaturallyEligible && !isAdmin) return;
-
     setSelectedIds((prev) => {
       const exists = prev.includes(memberId);
-      const next = exists
-        ? prev.filter((id) => id !== memberId)
-        : [...prev, memberId];
-
       if (!isNaturallyEligible) {
-        setAdminOverrideIds((ovPrev) =>
-          exists
-            ? ovPrev.filter((id) => id !== memberId)
-            : [...ovPrev, memberId]
+        setAdminOverrideIds((ov) =>
+          exists ? ov.filter((id) => id !== memberId) : [...ov, memberId]
         );
       }
-      return next;
+      return exists ? prev.filter((id) => id !== memberId) : [...prev, memberId];
     });
   };
 
@@ -205,12 +185,10 @@ export function ExpenseModal({
       setError('Enter a valid amount greater than 0.');
       return;
     }
-
     if (selectedIds.length === 0) {
       setError('Select at least one person to split this expense with.');
       return;
     }
-
     if (splitType === 'exact' && exactAllocatedMinor !== parsedAmountMinor) {
       setError(
         `Exact shares (${formatMinorCurrency(exactAllocatedMinor, trip.base_currency)}) must equal total (${formatMinorCurrency(parsedAmountMinor, trip.base_currency)}).`
@@ -219,8 +197,14 @@ export function ExpenseModal({
     }
 
     setSaving(true);
-    try {
-      const payload = {
+    const url = editingExpense
+      ? `/api/trips/${trip.id}/expenses/${editingExpense.id}`
+      : `/api/trips/${trip.id}/expenses`;
+
+    const res = await apiRequest<{ bundle?: TripBundle; error?: string }>(url, {
+      method: editingExpense ? 'PATCH' : 'POST',
+      tripId: trip.id,
+      body: {
         title: title.trim(),
         amountMajor,
         category,
@@ -238,38 +222,18 @@ export function ExpenseModal({
             : undefined,
         adminOverrideIds,
         expectedVersion: editingExpense?.version,
-      };
+      },
+      fallbackError: 'Could not save expense.',
+    });
+    setSaving(false);
 
-      const url = editingExpense
-        ? `/api/trips/${trip.id}/expenses/${editingExpense.id}`
-        : `/api/trips/${trip.id}/expenses`;
-
-      const res = await fetch(url, {
-        method: editingExpense ? 'PATCH' : 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeadersForTrip(trip.id),
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const json = (await res.json()) as {
-        bundle?: TripBundle;
-        error?: string;
-      };
-      if (json.bundle) onBundleUpdate(json.bundle);
-
-      if (!res.ok) {
-        setError(json.error || 'Could not save expense.');
-        return;
-      }
-
+    if (res.ok && res.data.bundle) {
+      onBundleUpdate(res.data.bundle);
       onClose();
-    } catch {
-      setError('Network error while saving expense.');
-    } finally {
-      setSaving(false);
+      return;
     }
+    if (!res.ok && res.data?.bundle) onBundleUpdate(res.data.bundle);
+    setError(res.ok ? 'Could not save expense.' : res.error);
   };
 
   return (
@@ -280,290 +244,45 @@ export function ExpenseModal({
       maxWidthClass="w-[min(95vw,36rem)]"
       onClose={onClose}
     >
-      {error && (
-        <div
-          role="alert"
-          aria-live="polite"
-          className="mb-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
+      <StatusAlert message={error} className="mb-4" />
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-5">
-          <div className="sm:col-span-3">
-            <label
-              htmlFor="exp-title"
-              className="mb-1 block text-xs font-semibold text-slate-700"
-            >
-              What was this for?
-            </label>
-            <input
-              id="exp-title"
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Jaipur Hotel or Dinner"
-              className="min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <label
-              htmlFor="exp-amount"
-              className="mb-1 block text-xs font-semibold text-slate-700"
-            >
-              Amount ({trip.base_currency})
-            </label>
-            <input
-              id="exp-amount"
-              type="number"
-              inputMode="decimal"
-              step={exponent === 0 ? '1' : '0.01'}
-              min={exponent === 0 ? '1' : '0.01'}
-              required
-              value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
-              placeholder="0.00"
-              className="tabular-nums min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-        </div>
+        <ExpenseFormFields
+          currency={trip.base_currency}
+          exponent={exponent}
+          members={members}
+          title={title}
+          amountInput={amountInput}
+          category={category}
+          paidByMemberId={paidByMemberId}
+          expenseDate={expenseDate}
+          isFixedAdvance={isFixedAdvance}
+          onTitleChange={setTitle}
+          onAmountChange={setAmountInput}
+          onCategoryChange={setCategory}
+          onPaidByChange={setPaidByMemberId}
+          onDateChange={handleDateChange}
+          onFixedAdvanceChange={setIsFixedAdvance}
+        />
 
-        <fieldset>
-          <legend className="mb-1.5 block text-xs font-semibold text-slate-700">
-            Category
-          </legend>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-            {CATEGORY_META.map((cat) => {
-              const Icon = cat.icon;
-              const selected = category === cat.value;
-              return (
-                <button
-                  key={cat.value}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setCategory(cat.value)}
-                  className={`flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
-                    selected
-                      ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  {cat.label}
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="exp-payer"
-              className="mb-1 block text-xs font-semibold text-slate-700"
-            >
-              Paid By
-            </label>
-            <select
-              id="exp-payer"
-              value={paidByMemberId}
-              onChange={(e) => setPaidByMemberId(e.target.value)}
-              className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            >
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} {m.status === 'left' ? '(Left)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label
-              htmlFor="exp-date"
-              className="mb-1 block text-xs font-semibold text-slate-700"
-            >
-              Date & Time
-            </label>
-            <input
-              id="exp-date"
-              type="datetime-local"
-              required
-              value={expenseDate}
-              onChange={(e) => handleDateChange(e.target.value)}
-              className="min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
-          <input
-            type="checkbox"
-            checked={isFixedAdvance}
-            onChange={(e) => setIsFixedAdvance(e.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-indigo-600"
-          />
-          <span>
-            <strong className="text-slate-900">Inherent / Fixed Advance Cost</strong>{' '}
-            (e.g. pre-booked hotel, cab, rental, or tickets shared by the selected people)
-          </span>
-        </label>
-
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700">
-              Split Among ({selectedIds.length} selected)
-            </span>
-            <div
-              role="group"
-              aria-label="Split type"
-              className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5"
-            >
-              <button
-                type="button"
-                aria-pressed={splitType === 'equal'}
-                onClick={() => setSplitType('equal')}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
-                  splitType === 'equal'
-                    ? 'bg-white text-indigo-700 shadow-xs'
-                    : 'text-slate-600'
-                }`}
-              >
-                Equal
-              </button>
-              <button
-                type="button"
-                aria-pressed={splitType === 'exact'}
-                onClick={() => setSplitType('exact')}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
-                  splitType === 'exact'
-                    ? 'bg-white text-indigo-700 shadow-xs'
-                    : 'text-slate-600'
-                }`}
-              >
-                Exact Amounts
-              </button>
-            </div>
-          </div>
-
-          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-            {members.map((member) => {
-              const checked = selectedIds.includes(member.id);
-              const naturallyEligible = isMemberEligibleAtDate(
-                member,
-                expenseIso
-              );
-              const joinedLater =
-                new Date(member.joined_at).getTime() >
-                new Date(expenseIso).getTime();
-              const disabled = !naturallyEligible && !isAdmin;
-              const previewMinor = equalPreviewMap.get(member.id) ?? 0;
-
-              return (
-                <li
-                  key={member.id}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
-                >
-                  <label
-                    className={`flex min-w-0 flex-1 items-center gap-2.5 ${
-                      disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={disabled}
-                      onChange={() =>
-                        toggleParticipant(member.id, naturallyEligible)
-                      }
-                      className="h-4 w-4 accent-indigo-600"
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-slate-900">
-                        {member.name}
-                      </p>
-                      {!naturallyEligible && (
-                        <p className="flex items-center gap-1 text-[11px] text-amber-800">
-                          <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          {joinedLater
-                            ? 'Joined after this date'
-                            : 'Left before this date'}
-                          {isAdmin ? ' · Admin override available' : ' · Excluded'}
-                        </p>
-                      )}
-                    </div>
-                  </label>
-
-                  {splitType === 'equal' ? (
-                    <span className="tabular-nums text-xs font-semibold text-slate-700">
-                      {checked && parsedAmountMinor > 0
-                        ? formatMinorCurrency(previewMinor, trip.base_currency)
-                        : '—'}
-                    </span>
-                  ) : (
-                    checked && (
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          step={exponent === 0 ? '1' : '0.01'}
-                          min="0"
-                          aria-label={`Exact share for ${member.name}`}
-                          value={exactAmounts[member.id] ?? ''}
-                          onChange={(e) =>
-                            setExactAmounts((prev) => ({
-                              ...prev,
-                              [member.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="0.00"
-                          className="tabular-nums min-h-9 w-24 rounded-lg border border-slate-300 px-2 py-1 text-right text-xs font-semibold text-slate-900"
-                        />
-                        {parsedAmountMinor > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => fillRemainderForMember(member.id)}
-                            aria-label={`Fill remaining amount for ${member.name}`}
-                            className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200"
-                          >
-                            Fill
-                          </button>
-                        )}
-                      </div>
-                    )
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-
-          {splitType === 'exact' && parsedAmountMinor > 0 && (
-            <div className="mt-2 flex items-center justify-between text-xs">
-              <span className="text-slate-600">
-                Allocated:{' '}
-                <strong className="tabular-nums">
-                  {formatMinorCurrency(exactAllocatedMinor, trip.base_currency)}
-                </strong>
-              </span>
-              <span
-                className={`tabular-nums font-semibold ${
-                  exactAllocatedMinor === parsedAmountMinor
-                    ? 'text-emerald-700'
-                    : 'text-rose-700'
-                }`}
-              >
-                Remaining:{' '}
-                {formatMinorCurrency(
-                  parsedAmountMinor - exactAllocatedMinor,
-                  trip.base_currency
-                )}
-              </span>
-            </div>
-          )}
-        </div>
+        <ExpenseParticipantList
+          members={members}
+          currency={trip.base_currency}
+          expenseIso={expenseIso}
+          isAdmin={isAdmin}
+          splitType={splitType}
+          selectedIds={selectedIds}
+          parsedAmountMinor={parsedAmountMinor}
+          equalPreviewMap={equalPreviewMap}
+          exactAmounts={exactAmounts}
+          exactAllocatedMinor={exactAllocatedMinor}
+          onSplitTypeChange={setSplitType}
+          onToggleParticipant={toggleParticipant}
+          onExactAmountChange={(id, val) =>
+            setExactAmounts((prev) => ({ ...prev, [id]: val }))
+          }
+          onFillRemainder={fillRemainderForMember}
+        />
 
         <div className="flex justify-end gap-2 pt-2">
           <button

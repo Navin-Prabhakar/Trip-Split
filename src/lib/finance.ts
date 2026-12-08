@@ -386,6 +386,87 @@ export function simplifyDebts(balances: MemberBalance[]): SettlementTransaction[
   return settlements;
 }
 
+function computeCategoryBreakdown(
+  expenses: Expense[],
+  totalSpendMinor: number
+): CategoryBreakdownItem[] {
+  const catTotals = new Map<ExpenseCategory, { amountMinor: number; count: number }>();
+  for (const cat of EXPENSE_CATEGORIES) {
+    catTotals.set(cat, { amountMinor: 0, count: 0 });
+  }
+  for (const exp of expenses) {
+    const current = catTotals.get(exp.category) ?? { amountMinor: 0, count: 0 };
+    current.amountMinor += exp.amount_minor;
+    current.count += 1;
+    catTotals.set(exp.category, current);
+  }
+
+  return Array.from(catTotals.entries())
+    .map(([category, stats]) => ({
+      category,
+      amountMinor: stats.amountMinor,
+      count: stats.count,
+      percentage:
+        totalSpendMinor > 0
+          ? Number(((stats.amountMinor / totalSpendMinor) * 100).toFixed(1))
+          : 0,
+    }))
+    .filter((item) => item.count > 0)
+    .sort((a, b) => b.amountMinor - a.amountMinor);
+}
+
+function computeDayWiseSpend(
+  trip: Pick<Trip, 'start_date' | 'end_date'>,
+  expenses: Expense[]
+): DayWiseSpendItem[] {
+  const dayMap = new Map<string, number>();
+  for (const exp of expenses) {
+    const dateKey = exp.expense_date.slice(0, 10);
+    dayMap.set(dateKey, (dayMap.get(dateKey) ?? 0) + exp.amount_minor);
+  }
+
+  const startDay = trip.start_date.slice(0, 10);
+  const endDay = trip.end_date.slice(0, 10);
+  if (startDay && endDay && startDay <= endDay) {
+    const cursor = new Date(`${startDay}T00:00:00Z`);
+    const end = new Date(`${endDay}T00:00:00Z`);
+    for (let safety = 0; cursor <= end && safety < 90; safety++) {
+      const key = cursor.toISOString().slice(0, 10);
+      if (!dayMap.has(key)) dayMap.set(key, 0);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+  }
+
+  let runningTotal = 0;
+  return Array.from(dayMap.keys())
+    .sort()
+    .map((date) => {
+      const amountMinor = dayMap.get(date) ?? 0;
+      runningTotal += amountMinor;
+      const parsed = new Date(`${date}T00:00:00Z`);
+      const label = Number.isNaN(parsed.getTime())
+        ? date
+        : parsed.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            timeZone: 'UTC',
+          });
+      return { date, label, amountMinor, cumulativeMinor: runningTotal };
+    });
+}
+
+function countRawDirectDebts(expenses: Expense[]): number {
+  const directPairs = new Set<string>();
+  for (const exp of expenses) {
+    for (const split of exp.splits) {
+      if (split.member_id !== exp.paid_by_member_id && split.share_minor > 0) {
+        directPairs.add(`${split.member_id}->${exp.paid_by_member_id}`);
+      }
+    }
+  }
+  return directPairs.size;
+}
+
 /**
  * Computes comprehensive end-of-trip analytics for charts and settlement display.
  */
@@ -399,98 +480,17 @@ export function computeTripAnalytics(
   const perPersonAverageMinor =
     memberCount > 0 ? Math.round(totalSpendMinor / memberCount) : 0;
 
-  // Category-wise breakdown
-  const catTotals = new Map<ExpenseCategory, { amountMinor: number; count: number }>();
-  for (const cat of EXPENSE_CATEGORIES) {
-    catTotals.set(cat, { amountMinor: 0, count: 0 });
-  }
-  for (const exp of expenses) {
-    const current = catTotals.get(exp.category) ?? { amountMinor: 0, count: 0 };
-    current.amountMinor += exp.amount_minor;
-    current.count += 1;
-    catTotals.set(exp.category, current);
-  }
-
-  const categoryBreakdown: CategoryBreakdownItem[] = Array.from(catTotals.entries())
-    .map(([category, stats]) => ({
-      category,
-      amountMinor: stats.amountMinor,
-      count: stats.count,
-      percentage:
-        totalSpendMinor > 0
-          ? Number(((stats.amountMinor / totalSpendMinor) * 100).toFixed(1))
-          : 0,
-    }))
-    .filter((item) => item.count > 0)
-    .sort((a, b) => b.amountMinor - a.amountMinor);
-
-  // Day-wise spending trend
-  const dayMap = new Map<string, number>();
-  for (const exp of expenses) {
-    const dateKey = exp.expense_date.slice(0, 10);
-    dayMap.set(dateKey, (dayMap.get(dateKey) ?? 0) + exp.amount_minor);
-  }
-
-  // Seed trip date range days if valid so empty intermediate days still appear on the trend
-  const startDay = trip.start_date.slice(0, 10);
-  const endDay = trip.end_date.slice(0, 10);
-  if (startDay && endDay && startDay <= endDay) {
-    const cursor = new Date(`${startDay}T00:00:00Z`);
-    const end = new Date(`${endDay}T00:00:00Z`);
-    let safety = 0;
-    while (cursor <= end && safety < 90) {
-      const key = cursor.toISOString().slice(0, 10);
-      if (!dayMap.has(key)) {
-        dayMap.set(key, 0);
-      }
-      cursor.setUTCDate(cursor.getUTCDate() + 1);
-      safety++;
-    }
-  }
-
-  const sortedDays = Array.from(dayMap.keys()).sort();
-  let runningTotal = 0;
-  const dayWiseSpend: DayWiseSpendItem[] = sortedDays.map((date) => {
-    const amountMinor = dayMap.get(date) ?? 0;
-    runningTotal += amountMinor;
-    const parsed = new Date(`${date}T00:00:00Z`);
-    const label = Number.isNaN(parsed.getTime())
-      ? date
-      : parsed.toLocaleDateString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          timeZone: 'UTC',
-        });
-    return {
-      date,
-      label,
-      amountMinor,
-      cumulativeMinor: runningTotal,
-    };
-  });
-
-  // Count non-simplified direct IOUs (member -> payer pairs) for comparison
-  const directPairs = new Set<string>();
-  for (const exp of expenses) {
-    for (const split of exp.splits) {
-      if (split.member_id !== exp.paid_by_member_id && split.share_minor > 0) {
-        directPairs.add(`${split.member_id}->${exp.paid_by_member_id}`);
-      }
-    }
-  }
-
   const balances = computeLiveBalances(members, expenses);
-  const settlements = simplifyDebts(balances);
 
   return {
     totalSpendMinor,
     perPersonAverageMinor,
     expenseCount: expenses.length,
     memberCount,
-    categoryBreakdown,
-    dayWiseSpend,
+    categoryBreakdown: computeCategoryBreakdown(expenses, totalSpendMinor),
+    dayWiseSpend: computeDayWiseSpend(trip, expenses),
     balances,
-    settlements,
-    rawDirectDebtCount: directPairs.size,
+    settlements: simplifyDebts(balances),
+    rawDirectDebtCount: countRawDirectDebts(expenses),
   };
 }

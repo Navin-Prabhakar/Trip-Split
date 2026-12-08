@@ -5,13 +5,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Calendar, MapPin, Users } from 'lucide-react';
 import type { TripBundle } from '@/types/trip';
-import { toLocalDatetimeInput } from '@/lib/date-utils';
+import { apiRequest } from '@/lib/api-client';
 import {
   getStoredSession,
-  recordRecentTrip,
-  saveStoredSession,
+  persistTripSession,
   type StoredTripSession,
 } from '@/lib/client-session';
+import { toLocalDatetimeInput } from '@/lib/date-utils';
+import { StatusAlert } from '@/components/StatusAlert';
 
 export default function JoinTripPage({
   params,
@@ -24,9 +25,8 @@ export default function JoinTripPage({
   const [bundle, setBundle] = useState<TripBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [existingSession, setExistingSession] = useState<StoredTripSession | null>(
-    null
-  );
+  const [existingSession, setExistingSession] =
+    useState<StoredTripSession | null>(null);
 
   const [name, setName] = useState('');
   const [joinedAt, setJoinedAt] = useState(() => toLocalDatetimeInput());
@@ -35,23 +35,22 @@ export default function JoinTripPage({
   useEffect(() => {
     let active = true;
     async function load() {
-      try {
-        const res = await fetch(`/api/trips/${encodeURIComponent(code)}`, {
+      const res = await apiRequest<{ bundle?: TripBundle; error?: string }>(
+        `/api/trips/${encodeURIComponent(code)}`,
+        {
           cache: 'no-store',
-        });
-        const json = (await res.json()) as { bundle?: TripBundle; error?: string };
-        if (!active) return;
-        if (!res.ok || !json.bundle) {
-          setError(json.error || 'No trip found for this invite link.');
-          return;
+          fallbackError: 'No trip found for this invite link.',
         }
-        setBundle(json.bundle);
-        setExistingSession(getStoredSession(json.bundle.trip.id));
-      } catch {
-        if (active) setError('Could not load trip details.');
-      } finally {
-        if (active) setLoading(false);
+      );
+      if (!active) return;
+
+      if (!res.ok || !res.data.bundle) {
+        setError(res.ok ? 'No trip found for this invite link.' : res.error);
+      } else {
+        setBundle(res.data.bundle);
+        setExistingSession(getStoredSession(res.data.bundle.trip.id));
       }
+      setLoading(false);
     }
     void load();
     return () => {
@@ -64,45 +63,32 @@ export default function JoinTripPage({
     if (!bundle || !name.trim()) return;
     setError(null);
     setSubmitting(true);
-    try {
-      const res = await fetch(`/api/trips/${bundle.trip.id}/join`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          joined_at: joinedAt ? new Date(joinedAt).toISOString() : undefined,
-        }),
-      });
-      const json = (await res.json()) as {
-        member?: { id: string; name: string };
-        sessionToken?: string;
-        error?: string;
-      };
-      if (!res.ok || !json.member || !json.sessionToken) {
-        setError(json.error || 'Failed to join trip.');
-        return;
-      }
 
-      saveStoredSession({
-        tripId: bundle.trip.id,
-        memberId: json.member.id,
-        sessionToken: json.sessionToken,
-        memberName: json.member.name,
-      });
-      recordRecentTrip({
-        id: bundle.trip.id,
-        join_code: bundle.trip.join_code,
-        name: bundle.trip.name,
-        origin: bundle.trip.origin,
-        destination: bundle.trip.destination,
-      });
+    const res = await apiRequest<{
+      member?: { id: string; name: string };
+      sessionToken?: string;
+      error?: string;
+    }>(`/api/trips/${bundle.trip.id}/join`, {
+      method: 'POST',
+      body: {
+        name: name.trim(),
+        joined_at: joinedAt ? new Date(joinedAt).toISOString() : undefined,
+      },
+      fallbackError: 'Failed to join trip.',
+    });
+    setSubmitting(false);
 
-      router.push(`/trip/${bundle.trip.id}`);
-    } catch {
-      setError('Network error while joining trip.');
-    } finally {
-      setSubmitting(false);
+    if (!res.ok || !res.data.member || !res.data.sessionToken) {
+      setError(res.ok ? 'Failed to join trip.' : res.error);
+      return;
     }
+
+    persistTripSession({
+      trip: bundle.trip,
+      member: res.data.member,
+      sessionToken: res.data.sessionToken,
+    });
+    router.push(`/trip/${bundle.trip.id}`);
   };
 
   return (
@@ -117,7 +103,7 @@ export default function JoinTripPage({
         </Link>
 
         {loading ? (
-          <div className="mt-6 space-y-3">
+          <div className="mt-6 space-y-3" aria-busy="true" aria-label="Loading trip">
             <div className="h-7 w-2/3 animate-pulse rounded-lg bg-slate-200" />
             <div className="h-20 animate-pulse rounded-xl bg-slate-100" />
             <div className="h-12 animate-pulse rounded-xl bg-slate-200" />
@@ -172,15 +158,7 @@ export default function JoinTripPage({
               </div>
             )}
 
-            {error && (
-              <div
-                role="alert"
-                aria-live="polite"
-                className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
-              >
-                {error}
-              </div>
-            )}
+            <StatusAlert message={error} className="mt-4" />
 
             <form onSubmit={handleJoin} className="mt-5 space-y-4">
               <div>
