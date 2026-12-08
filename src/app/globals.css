@@ -34,3 +34,31 @@ body {
 .pb-safe {
   padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
 }
+
+/* Native top-layer modal dialog scroll containment */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Form validation after interaction (:user-invalid) */
+input:user-invalid,
+select:user-invalid,
+textarea:user-invalid {
+  border-color: #e11d48;
+}
+
+/* Prevent iOS auto-zoom on form controls */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: max(1rem, 1em);
+  }
+}
